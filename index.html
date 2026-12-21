@@ -2180,6 +2180,9 @@
             if (state.sales.some(x => (t.desc || '').startsWith(`فاتورة بيع ${x.invoiceNumber} -`))) {
                 return showToast('الحركة دي تبع فاتورة، احذف الفاتورة نفسها', 'error');
             }
+            if (t.category === 'مشتريات بضاعة' && state.purchases.some(x => x.supplierId === t.partyId && Number(x.paid) === Number(t.amount))) {
+                return showToast('الحركة دي تبع فاتورة شراء، احذف الفاتورة نفسها', 'error');
+            }
             showConfirm(`حذف حركة بمبلغ ${fmtMoney(t.amount)}؟ رصيد الخزنة هيتعدل.`, async () => {
                 const isCust = t.type === 'in';
                 const party = (isCust ? state.customers : state.suppliers).find(x => x.id === t.partyId);
@@ -2459,7 +2462,7 @@
                         <td class="py-3 px-4 text-xs text-slate-500">${s.address || '—'}</td>
                         <td class="py-3 px-4 font-extrabold ${s.balance > 0 ? 'text-rose-600' : 'text-emerald-600'}">${fmtMoney(s.balance)}</td>
                         <td class="py-3 px-4 text-center">
-                            ${s.balance > 0 ? `<button onclick="openPartyPayment('supplier','${s.id}')" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-2.5 py-1 rounded-lg">سداد دفعة</button>` : ''}
+                            <div class="inline-flex flex-wrap gap-1.5"><button onclick="openPartyPayment('supplier','${s.id}')" class="bg-blue-600 text-white px-2.5 py-1 rounded-lg text-xs font-bold">سداد دفعة</button><button onclick="viewSupplierStatement('${s.id}')" class="bg-blue-50 text-blue-700 px-2.5 py-1 rounded-lg text-xs font-bold">ملف المورد</button><button onclick="editSupplier('${s.id}')" class="bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg text-xs font-bold">تعديل</button><button onclick="deleteSupplier('${s.id}')" class="perm-delete bg-rose-50 text-rose-600 px-2.5 py-1 rounded-lg text-xs font-bold">حذف</button></div>
                         </td>
                     </tr>
                 `).join('');
@@ -2468,7 +2471,7 @@
                 ? `<tr><td colspan="8" class="py-8 text-center text-slate-400">لا توجد فواتير شراء</td></tr>`
                 : state.purchases.map(p => `
                     <tr class="hover:bg-slate-50">
-                        <td class="py-3 px-4 text-xs text-slate-500">${fmtDate(p.createdAt)}</td>
+                        <td class="py-3 px-4 text-xs text-slate-500"><button onclick="deletePurchase('${p.id}')" class="perm-delete bg-rose-50 text-rose-600 px-2.5 py-1 rounded-lg text-xs font-bold">حذف</button> ${fmtDate(p.createdAt)}</td>
                         <td class="py-3 px-4 font-bold">${p.supplierName}</td>
                         <td class="py-3 px-4">${p.itemName}</td>
                         <td class="py-3 px-4 text-xs font-bold">${p.qty} ${p.unit === 'carton' ? 'كرتونة' : 'كيلو'} (${fmtKg(p.totalKg)})</td>
@@ -2480,17 +2483,100 @@
                 `).join('');
         }
 
-        window.openSupplierModal = () => { document.getElementById('supplier-form').reset(); document.getElementById('sup-id').value = ''; window.openModal('supplier-modal'); };
+        window.openSupplierModal = () => { document.getElementById('supplier-form').reset(); document.getElementById('sup-id').value = ''; document.querySelector('#supplier-modal h3').textContent = 'إضافة مورد'; window.openModal('supplier-modal'); };
         window.saveSupplier = async (e) => {
             e.preventDefault();
-            await dbAdd('sd_suppliers', {
+            const id = document.getElementById('sup-id').value;
+            const data = {
                 name: document.getElementById('sup-name').value.trim(),
                 phone: document.getElementById('sup-phone').value.trim(),
-                address: document.getElementById('sup-address').value.trim(),
-                balance: 0
-            });
+                address: document.getElementById('sup-address').value.trim()
+            };
+            if (id) {
+                const old = state.suppliers.find(x => x.id === id);
+                const oldRef = `فاتورة شراء - ${old?.name}`;
+                await dbUpdate('sd_suppliers', id, data);
+                for (const x of state.purchases.filter(x => x.supplierId === id)) await dbUpdate('sd_purchases', x.id, { supplierName: data.name });
+                for (const m of (state.movements || []).filter(m => m.ref === oldRef)) await dbUpdate('sd_stock_movements', m.id, { ref: `فاتورة شراء - ${data.name}` });
+            } else await dbAdd('sd_suppliers', { ...data, balance: 0 });
             window.closeModal('supplier-modal');
-            showToast('تم إضافة المورد بنجاح');
+            showToast('تم حفظ بيانات المورد');
+        };
+
+        window.editSupplier = (id) => {
+            const x = state.suppliers.find(v => v.id === id);
+            if (!x) return;
+            window.openSupplierModal();
+            document.querySelector('#supplier-modal h3').textContent = 'تعديل بيانات المورد';
+            document.getElementById('sup-id').value = id;
+            document.getElementById('sup-name').value = x.name;
+            document.getElementById('sup-phone').value = x.phone || '';
+            document.getElementById('sup-address').value = x.address || '';
+        };
+
+        const purchaseCash = (x) => state.treasury.find(t => t.category === 'مشتريات بضاعة' && t.partyId === x.supplierId && Number(t.amount) === Number(x.paid));
+
+        async function removePurchase(id) {
+            const x = state.purchases.find(v => v.id === id);
+            if (!x) return;
+            const cash = x.paid > 0 ? purchaseCash(x) : null;
+            await dbDelete('sd_purchases', id);
+            if (cash) await dbDelete('sd_treasury', cash.id);
+            const sup = state.suppliers.find(v => v.id === x.supplierId);
+            if (sup && x.remaining > 0) await dbUpdate('sd_suppliers', sup.id, { balance: Number(sup.balance || 0) - Number(x.remaining) });
+            const move = (state.movements || []).find(m => m.ref === `فاتورة شراء - ${x.supplierName}` && (m.desc || '').startsWith(`${x.qty} ${x.unit === 'carton' ? 'كرتونة' : 'كيلو'} (`) && m.itemName === x.itemName);
+            if (move) await dbDelete('sd_stock_movements', move.id);
+        }
+
+        const runDelete = async (job) => {
+            try { await job(); showToast('تم الحذف', 'info'); }
+            catch (err) { showToast('حصل خطأ أثناء الحذف، راجع حساب المورد والخزنة', 'error'); }
+        };
+
+        window.deletePurchase = (id) => {
+            showConfirm('حذف فاتورة الشراء نهائياً؟ المخزون مش هيتغير.', () => runDelete(async () => {
+                window.closePrintModal();
+                await removePurchase(id);
+            }));
+        };
+
+        window.deleteSupplier = (id) => {
+            const x = state.suppliers.find(v => v.id === id);
+            if (!x) return;
+            const list = state.purchases.filter(v => v.supplierId === id);
+            const warn = x.balance > 0 ? ` لسه ليه عندك ${fmtMoney(x.balance)}!` : '';
+            showConfirm(`حذف المورد ${x.name}؟${warn} هتتمسح فواتيره (${list.length}) وكل فلوسه من الخزنة، والمخزون مش هيتغير.`, () => runDelete(async () => {
+                for (const v of list) await removePurchase(v.id);
+                for (const t of state.treasury.filter(t => t.partyId === id)) await dbDelete('sd_treasury', t.id);
+                await dbDelete('sd_suppliers', id);
+            }));
+        };
+
+        window.viewSupplierStatement = (id) => {
+            const x = state.suppliers.find(v => v.id === id);
+            if (!x) return;
+            const list = state.purchases.filter(v => v.supplierId === id);
+            const events = [
+                ...list.map(v => ({ date: toDateObj(v.createdAt), desc: `شراء ${v.itemName}`, debit: Number(v.total), credit: 0 })),
+                ...state.treasury.filter(t => t.partyId === id && t.type === 'out').map(t => ({ date: toDateObj(t.createdAt), desc: t.desc, debit: 0, credit: Number(t.amount) }))
+            ].sort((m, n) => m.date - n.date);
+            let run = 0;
+            const td = v => `<td class="py-2 px-2 border-b">${v}</td>`;
+            const rows = events.map(ev => {
+                run += ev.debit - ev.credit;
+                return `<tr>${[fmtDate(ev.date), ev.desc, ev.debit ? fmtMoney(ev.debit) : '—', ev.credit ? fmtMoney(ev.credit) : '—', fmtMoney(run)].map(td).join('')}</tr>`;
+            }).join('');
+            document.getElementById('wa-btn').classList.add('hidden');
+            document.getElementById('print-modal-title').textContent = `كشف حساب المورد: ${x.name}`;
+            document.getElementById('printable-area').innerHTML = `
+                <h1 class="text-xl font-extrabold">${state.settings.storeName} | كشف حساب مورد</h1>
+                <p class="text-sm my-2">المورد: <strong>${x.name}</strong> | الهاتف: ${x.phone || '—'} | المستحق له: <strong>${fmtMoney(x.balance)}</strong></p>
+                <table class="w-full text-right text-sm"><tr class="bg-blue-700 text-white">${['التاريخ', 'البيان', 'مشتريات', 'مدفوعات', 'الرصيد'].map(v => `<th class="py-2 px-2">${v}</th>`).join('')}</tr>${rows}</table>
+                <div class="no-print mt-6">
+                    <h2 class="font-extrabold mb-2">كل فواتير الشراء (${list.length})</h2>
+                    ${list.map(v => `<div class="flex items-center gap-2 border-b py-2 text-sm"><span class="flex-1">${fmtDate(v.createdAt)} | ${v.itemName} | ${fmtMoney(v.total)}</span><button onclick="deletePurchase('${v.id}')" class="perm-delete px-2 py-1 bg-rose-50 text-rose-600 rounded-lg text-xs font-bold">حذف</button></div>`).join('') || '<p class="text-sm text-slate-400">لا توجد فواتير</p>'}
+                </div>`;
+            window.openModal('print-modal');
         };
 
         window.openPurchaseModal = () => {

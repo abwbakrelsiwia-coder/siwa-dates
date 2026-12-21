@@ -1756,6 +1756,7 @@
                         </div>
                         <div class="flex items-center gap-2">
                             <span class="font-extrabold text-blue-700">${fmtMoney(s.total)}</span>
+                            <button onclick="deleteSale('${s.id}')" class="perm-delete px-2.5 py-1 text-rose-600 bg-rose-50 rounded-lg text-xs font-bold">حذف</button>
                             <button onclick="viewInvoicePDF('${s.id}')" class="text-slate-400 hover:text-blue-600"><i class="fa-solid fa-file-pdf"></i></button>
                         </div>
                     </div>
@@ -2143,44 +2144,48 @@
                         <td class="py-3 px-4 text-center">
                             <button onclick="viewInvoicePDF('${s.id}')" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-600 hover:text-white text-blue-700 rounded-lg text-xs font-bold transition">PDF</button>
                             <button onclick="sendWhatsApp('${s.id}')" class="px-2.5 py-1 bg-emerald-600 text-white rounded-lg text-xs font-bold">واتساب</button>
-                            <button onclick="deleteSale('${s.id}')" class="perm-delete px-2.5 py-1 text-rose-600 bg-rose-50 rounded-lg text-xs font-bold">حذف</button>
                         </td>
                     </tr>
                 `).join('');
         };
 
-        window.deleteSale = (id) => {
-            showConfirm('حذف الفاتورة؟ هترجع الكمية للمخزن ويتعدل حساب العميل والخزينة.', async () => {
-                const inv = state.sales.find(x => x.id === id);
-                if (!inv) return;
-                try {
+        async function removeSale(id) {
+            const inv = state.sales.find(x => x.id === id);
+            if (!inv) return;
                     await dbDelete('sd_sales', id);
-                    const stock = {};
-                    for (const l of inv.items || []) {
-                        const item = stock[l.itemId] || state.inventory.find(x => x.id === l.itemId);
-                        if (!item) continue;
-                        const w = Number(item.cartonWeight || 1);
-                        let closed = Number(item.closedCartons || 0), open = Number(item.openRemainingKg || 0);
-                        if (l.unit === 'carton') closed += Number(l.qty);
-                        else {
-                            open += Number(l.qty);
-                            while (open >= w - 0.001) { closed++; open -= w; }
-                        }
-                        open = Math.max(0, Math.round(open * 100) / 100);
-                        stock[l.itemId] = { ...item, closedCartons: closed, openRemainingKg: open, openCartons: open > 0 ? 1 : 0 };
-                    }
-                    for (const [itemId, x] of Object.entries(stock)) {
-                        await dbUpdate('sd_inventory', itemId, { closedCartons: x.closedCartons, openCartons: x.openCartons, openRemainingKg: x.openRemainingKg });
+                    for (const m of (state.movements || []).filter(m => m.ref === `فاتورة بيع ${inv.invoiceNumber}`)) {
+                        await dbDelete('sd_stock_movements', m.id);
                     }
                     const cust = state.customers.find(c => c.id === inv.customerId);
                     if (cust && inv.remaining > 0) await dbUpdate('sd_customers', cust.id, { balance: Number(cust.balance || 0) - Number(inv.remaining) });
                     const cash = state.treasury.find(t => t.type === 'in' && !t.partyId && Number(t.amount) === Number(inv.paid) && (t.desc || '').startsWith(`فاتورة بيع ${inv.invoiceNumber} -`));
                     if (cash) await dbDelete('sd_treasury', cash.id);
+        }
+
+        window.deleteSale = (id) => {
+            showConfirm('حذف الفاتورة نهائياً؟ هيتعدل حساب العميل والخزنة، والبضاعة مش هترجع للمخزن.', async () => {
+                try {
+                    await removeSale(id);
                     window.closePrintModal();
-                    showToast('تم حذف الفاتورة وتعديل المخزن والحسابات', 'info');
+                    showToast('تم حذف الفاتورة وتعديل الحسابات', 'info');
                 } catch (err) {
-                    showToast('حصل خطأ أثناء الحذف، راجع المخزن وحساب العميل', 'error');
+                    showToast('حصل خطأ أثناء الحذف، راجع حساب العميل والخزنة', 'error');
                 }
+            });
+        };
+
+        window.deleteTreasuryEntry = (id) => {
+            const t = state.treasury.find(x => x.id === id);
+            if (!t) return;
+            if (state.sales.some(x => (t.desc || '').startsWith(`فاتورة بيع ${x.invoiceNumber} -`))) {
+                return showToast('الحركة دي تبع فاتورة، احذف الفاتورة نفسها', 'error');
+            }
+            showConfirm(`حذف حركة بمبلغ ${fmtMoney(t.amount)}؟ رصيد الخزنة هيتعدل.`, async () => {
+                const isCust = t.type === 'in';
+                const party = (isCust ? state.customers : state.suppliers).find(x => x.id === t.partyId);
+                if (party) await dbUpdate(isCust ? 'sd_customers' : 'sd_suppliers', party.id, { balance: Number(party.balance || 0) + Number(t.amount) });
+                await dbDelete('sd_treasury', id);
+                showToast('تم حذف الحركة', 'info');
             });
         };
 
@@ -2240,11 +2245,16 @@
         window.deleteCustomer = (id) => {
             const c = state.customers.find(x => x.id === id);
             if (!c) return;
-            const debt = Number(c.balance || 0);
-            const warn = debt > 0 ? ` عليه ${fmtMoney(debt)} لسه ما اتحصلتش!` : debt < 0 ? ` ليه عندك ${fmtMoney(-debt)}!` : '';
-            showConfirm(`حذف العميل ${c.name}؟${warn} فواتيره هتفضل في سجل المبيعات.`, async () => {
-                await dbDelete('sd_customers', id);
-                showToast('تم حذف العميل', 'info');
+            const sales = state.sales.filter(x => x.customerId === id);
+            showConfirm(`حذف العميل ${c.name} نهائياً؟ هتتمسح فواتيره (${sales.length}) وكل فلوسه من الخزنة، والبضاعة مش هترجع للمخزن.`, async () => {
+                try {
+                    for (const x of sales) await removeSale(x.id);
+                    for (const t of state.treasury.filter(t => t.partyId === id)) await dbDelete('sd_treasury', t.id);
+                    await dbDelete('sd_customers', id);
+                    showToast('تم حذف العميل وكل حركاته', 'info');
+                } catch (err) {
+                    showToast('حصل خطأ أثناء الحذف، راجع حساب العميل والخزنة', 'error');
+                }
             });
         };
 
@@ -2596,7 +2606,7 @@
                         <td class="py-3 px-4 text-xs font-bold text-slate-700">${t.category}</td>
                         <td class="py-3 px-4 text-sm">${t.desc}</td>
                         <td class="py-3 px-4 font-extrabold ${t.type === 'in' ? 'text-emerald-700' : 'text-rose-600'}">${fmtMoney(t.amount)}</td>
-                        <td class="py-3 px-4 text-xs text-slate-500">${t.employeeName || ''}</td>
+                        <td class="py-3 px-4 text-xs text-slate-500">${t.employeeName || ''} <button onclick="deleteTreasuryEntry('${t.id}')" class="perm-delete px-2 py-1 bg-rose-50 text-rose-600 rounded-lg font-bold">حذف</button></td>
                     </tr>
                 `).join('');
         }

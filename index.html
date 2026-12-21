@@ -93,6 +93,8 @@
             }
         }
     </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 </head>
 <body class="min-h-screen antialiased bg-slate-50 text-slate-900">
 
@@ -2179,17 +2181,68 @@
             });
         };
 
-        window.sendWhatsApp = (saleId) => {
+        async function makeInvoicePDF(inv) {
+            const st = state.settings;
+            const box = document.createElement('div');
+            box.dir = 'rtl';
+            box.style.cssText = 'position:fixed;left:-9999px;top:0;width:700px;padding:36px;background:#fff;color:#111;font-family:Cairo,sans-serif';
+            const cell = v => `<td style="border:1px solid #999;padding:8px">${v}</td>`;
+            box.innerHTML = `<h1 style="font-size:24px;font-weight:800">${st.storeName}</h1>
+                <p>${st.phone || ''} ${st.address || ''}</p>
+                <p>فاتورة ${inv.invoiceNumber}<br>التاريخ: ${fmtDate(inv.createdAt)}<br>العميل: ${inv.customerName}</p>
+                <table style="width:100%;border-collapse:collapse;margin:16px 0">
+                <tr>${['الصنف', 'الكمية', 'الإجمالي'].map(cell).join('')}</tr>
+                ${(inv.items || []).map(l => `<tr>${cell(l.name) + cell(`${l.qty} ${l.unit === 'carton' ? 'كرتونة' : 'كيلو'}`) + cell(fmtMoney(l.total))}</tr>`).join('')}
+                </table>
+                <p>${inv.discount > 0 ? `الخصم: ${fmtMoney(inv.discount)}<br>` : ''}<strong>الصافي: ${fmtMoney(inv.total)}</strong><br>المدفوع: ${fmtMoney(inv.paid)}<br>المتبقي: ${fmtMoney(inv.remaining)}</p>
+                <p>${st.footer || ''}</p>`;
+            document.body.appendChild(box);
+            try {
+                await document.fonts.ready;
+                const canvas = await html2canvas(box, { scale: 2, backgroundColor: '#fff' });
+                const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+                const w = Math.min(190, 277 * canvas.width / canvas.height);
+                pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 10, 10, w, w * canvas.height / canvas.width);
+                return new File([pdf.output('blob')], `invoice-${inv.invoiceNumber}.pdf`, { type: 'application/pdf' });
+            } finally {
+                box.remove();
+            }
+        }
+
+        window.sendWhatsApp = async (saleId) => {
             const inv = state.sales.find(x => x.id === saleId);
             if (!inv) return;
             const cust = state.customers.find(c => c.id === inv.customerId);
             let phone = String(cust?.phone || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\D/g, '').replace(/^00/, '');
             if (phone.startsWith('0')) phone = '2' + phone;
-            const lines = (inv.items || []).map(l => `- ${l.name}: ${l.qty} ${l.unit === 'carton' ? 'كرتونة' : 'كيلو'} = ${fmtMoney(l.total)}`);
-            const text = [state.settings.storeName, `فاتورة ${inv.invoiceNumber}`, `العميل: ${inv.customerName}`, ...lines,
-                inv.discount > 0 ? `الخصم: ${fmtMoney(inv.discount)}` : '', `الصافي: ${fmtMoney(inv.total)}`,
-                `المدفوع: ${fmtMoney(inv.paid)}`, inv.remaining > 0 ? `المتبقي: ${fmtMoney(inv.remaining)}` : ''].filter(Boolean).join('\n');
-            window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, '_blank');
+            showToast('جاري تجهيز ملف PDF...', 'info');
+            let file;
+            try { file = await makeInvoicePDF(inv); }
+            catch (err) { return showToast('تعذر عمل ملف PDF، تأكد من الإنترنت', 'error'); }
+
+            if (navigator.canShare?.({ files: [file] })) {
+                const share = () => navigator.share({ files: [file] }).catch(err => {
+                    if (err.name !== 'AbortError') showConfirm('ملف PDF جاهز، تشاركه دلوقتي؟', share);
+                });
+                return share();
+            }
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(file);
+            a.download = file.name;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+            showConfirm('ملف PDF اتنزل. تفتح محادثة واتساب وترفقه؟', () => window.open(`https://wa.me/${phone}`, '_blank'));
+        };
+
+        window.deleteCustomer = (id) => {
+            const c = state.customers.find(x => x.id === id);
+            if (!c) return;
+            const debt = Number(c.balance || 0);
+            const warn = debt > 0 ? ` عليه ${fmtMoney(debt)} لسه ما اتحصلتش!` : debt < 0 ? ` ليه عندك ${fmtMoney(-debt)}!` : '';
+            showConfirm(`حذف العميل ${c.name}؟${warn} فواتيره هتفضل في سجل المبيعات.`, async () => {
+                await dbDelete('sd_customers', id);
+                showToast('تم حذف العميل', 'info');
+            });
         };
 
         // ==========================================
@@ -2214,6 +2267,7 @@
                                 <button onclick="openPartyPayment('customer','${c.id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1 rounded-lg">تحصيل</button>
                                 <button onclick="viewCustomerStatement('${c.id}')" class="bg-blue-50 hover:bg-blue-600 hover:text-white text-blue-700 text-xs font-bold px-2.5 py-1 rounded-lg transition">ملف العميل</button>
                                 <button onclick="openCustomerModal('${c.id}')" class="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg text-xs font-bold">تعديل</button>
+                                <button onclick="deleteCustomer('${c.id}')" class="perm-delete px-2.5 py-1 bg-rose-50 text-rose-600 rounded-lg text-xs font-bold">حذف</button>
                             </div>
                         </td>
                     </tr>

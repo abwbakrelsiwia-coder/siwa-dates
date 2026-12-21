@@ -2211,7 +2211,7 @@
                         </td>
                         <td class="py-3.5 px-4 text-center">
                             <div class="inline-flex items-center gap-1.5">
-                                ${c.balance > 0 ? `<button onclick="openPartyPayment('customer','${c.id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1 rounded-lg">تحصيل</button>` : ''}
+                                <button onclick="openPartyPayment('customer','${c.id}')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1 rounded-lg">تحصيل</button>
                                 <button onclick="viewCustomerStatement('${c.id}')" class="bg-blue-50 hover:bg-blue-600 hover:text-white text-blue-700 text-xs font-bold px-2.5 py-1 rounded-lg transition">ملف العميل</button>
                                 <button onclick="openCustomerModal('${c.id}')" class="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg text-xs font-bold">تعديل</button>
                             </div>
@@ -2259,6 +2259,7 @@
         window.openPartyPayment = (type, id) => {
             const party = type === 'customer' ? state.customers.find(x => x.id === id) : state.suppliers.find(x => x.id === id);
             if (!party) return;
+            if (!(Number(party.balance) > 0)) return showToast('مفيش مبلغ متبقي للتحصيل', 'info');
             document.getElementById('pay-modal-title').textContent = type === 'customer' ? 'تسجيل تحصيل من عميل' : 'تسجيل سداد لمورد';
             document.getElementById('pay-party-type').value = type;
             document.getElementById('pay-party-id').value = id;

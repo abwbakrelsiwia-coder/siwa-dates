@@ -1102,6 +1102,7 @@
                     <div class="sm:col-span-2">
                         <label class="block text-xs font-bold text-slate-700 mb-1">المورد *</label>
                         <select id="pur-supplier" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-blue-600"></select>
+                        <button type="button" onclick="newSupplierFromPurchase()" class="mt-2 px-2.5 py-1 bg-blue-50 text-blue-700 rounded-lg text-xs font-bold">+ مورد جديد</button>
                     </div>
                     <div class="sm:col-span-2">
                         <label class="block text-xs font-bold text-slate-700 mb-1">الصنف / وزن الكرتونة *</label>
@@ -2592,7 +2593,7 @@
                 `).join('');
         }
 
-        window.openSupplierModal = () => { document.getElementById('supplier-form').reset(); document.getElementById('sup-id').value = ''; document.querySelector('#supplier-modal h3').textContent = 'إضافة مورد'; window.openModal('supplier-modal'); };
+        window.openSupplierModal = () => { window.quickSupplier = false; document.getElementById('supplier-modal').style.zIndex = ''; document.getElementById('supplier-form').reset(); document.getElementById('sup-id').value = ''; document.querySelector('#supplier-modal h3').textContent = 'إضافة مورد'; window.openModal('supplier-modal'); };
         window.saveSupplier = async (e) => {
             e.preventDefault();
             const id = document.getElementById('sup-id').value;
@@ -2607,7 +2608,14 @@
                 await dbUpdate('sd_suppliers', id, data);
                 for (const x of state.purchases.filter(x => x.supplierId === id)) await dbUpdate('sd_purchases', x.id, { supplierName: data.name });
                 for (const m of (state.movements || []).filter(m => m.ref === oldRef)) await dbUpdate('sd_stock_movements', m.id, { ref: `فاتورة شراء - ${data.name}` });
-            } else await dbAdd('sd_suppliers', { ...data, balance: 0 });
+            } else {
+                const newId = await dbAdd('sd_suppliers', { ...data, balance: 0 });
+                if (window.quickSupplier) {
+                    const sel = document.getElementById('pur-supplier');
+                    if (![...sel.options].some(o => o.value === newId)) sel.add(new Option(data.name, newId));
+                    sel.value = newId;
+                }
+            }
             window.closeModal('supplier-modal');
             showToast('تم حفظ بيانات المورد');
         };
@@ -2780,6 +2788,87 @@
             });
             window.closeModal('purchase-modal');
             showToast('تم تسجيل فاتورة الشراء وتحديث المخزون');
+        };
+
+        window.newSupplierFromPurchase = () => {
+            window.openSupplierModal();
+            window.quickSupplier = true;
+            document.getElementById('supplier-modal').style.zIndex = 60;
+        };
+
+        let purLines = [];
+        const purEl = (id) => document.getElementById(id);
+        const currentLine = () => ({ itemId: purEl('pur-item').value, unit: purEl('pur-unit').value, qty: Number(purEl('pur-qty').value) || 0, price: Number(purEl('pur-price').value) || 0 });
+
+        const purBox = document.createElement('div');
+        purBox.innerHTML = `<button type="button" class="w-full py-2 bg-emerald-600 text-white rounded-xl text-sm font-bold">+ أضف الصنف للفاتورة</button><div class="mt-2 text-sm"></div>`;
+        const purForm = purEl('pur-item').form;
+        purForm.insertBefore(purBox, purForm.lastElementChild);
+        purForm.style.maxHeight = '80vh';
+        purForm.style.overflowY = 'auto';
+
+        function renderPurLines() {
+            const total = purLines.reduce((a, l) => a + l.qty * l.price, 0);
+            const paid = Number(purEl('pur-paid').value) || 0;
+            purBox.lastElementChild.innerHTML = !purLines.length ? '' : purLines.map((l, n) => `<div class="flex items-center gap-2 border-b py-1"><span class="flex-1">${state.inventory.find(i => i.id === l.itemId)?.name || ''} | ${l.qty} ${l.unit === 'carton' ? 'كرتونة' : 'كيلو'} × ${l.price} = ${fmtMoney(l.qty * l.price)}</span><button type="button" data-n="${n}" class="px-2 text-rose-600 font-bold">حذف</button></div>`).join('')
+                + `<p class="font-extrabold mt-2">إجمالي الفاتورة: ${fmtMoney(total)} | المتبقي: ${fmtMoney(Math.max(0, total - paid))}</p>`;
+        }
+        purBox.firstElementChild.onclick = () => {
+            const line = currentLine();
+            if (!line.itemId || line.qty <= 0) return showToast('اختر الصنف واكتب الكمية', 'error');
+            purLines.push(line);
+            purEl('pur-qty').value = '';
+            renderPurLines();
+        };
+        purBox.lastElementChild.onclick = (e) => {
+            if (e.target.dataset.n === undefined) return;
+            purLines.splice(Number(e.target.dataset.n), 1);
+            renderPurLines();
+        };
+        purEl('pur-paid').addEventListener('input', renderPurLines);
+
+        const openPurchaseBase = window.openPurchaseModal;
+        window.openPurchaseModal = () => {
+            openPurchaseBase();
+            purLines = [];
+            purEl('pur-qty').required = false;
+            purEl('pur-qty').value = '';
+            window.calcPurchaseTotal();
+            renderPurLines();
+        };
+
+        const savePurchaseLine = window.savePurchase;
+        let savingPurchase = false;
+        window.savePurchase = async (e) => {
+            e.preventDefault();
+            if (savingPurchase) return;
+            const lines = [...purLines];
+            const last = currentLine();
+            if (last.qty > 0) lines.push(last);
+            if (!lines.length) return showToast('أضف صنف واحد على الأقل', 'error');
+            const supplierId = purEl('pur-supplier').value;
+            let paidLeft = Number(purEl('pur-paid').value) || 0;
+            if (paidLeft > lines.reduce((a, l) => a + l.qty * l.price, 0)) return showToast('المدفوع أكبر من إجمالي الفاتورة', 'error');
+            savingPurchase = true;
+            try {
+                for (const l of lines) {
+                    const paid = Math.min(paidLeft, l.qty * l.price);
+                    paidLeft -= paid;
+                    purEl('pur-supplier').value = supplierId;
+                    purEl('pur-item').value = l.itemId;
+                    purEl('pur-unit').value = l.unit;
+                    purEl('pur-qty').value = l.qty;
+                    purEl('pur-price').value = l.price;
+                    purEl('pur-paid').value = paid;
+                    await savePurchaseLine(e);
+                    purLines.shift();
+                }
+                purEl('pur-qty').value = '';
+            } catch (err) {
+                showToast('حصل خطأ أثناء الحفظ، راجع سجل المشتريات قبل ما تعيد', 'error');
+            } finally {
+                savingPurchase = false;
+            }
         };
 
         // ==========================================

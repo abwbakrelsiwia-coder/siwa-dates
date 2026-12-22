@@ -954,6 +954,7 @@
             </div>
             <form id="inventory-form" onsubmit="saveInventoryItem(event)" class="p-5 space-y-4">
                 <input type="hidden" id="inv-id">
+                <label class="flex items-center gap-2 text-sm font-bold text-blue-700"><input type="checkbox" id="inv-loose" onchange="toggleLoose()"> وزن حر (فرط) يتباع بالكيلو بس</label>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div class="sm:col-span-2">
                         <label class="block text-xs font-bold text-slate-700 mb-1">اسم الصنف *</label>
@@ -986,6 +987,10 @@
                     <div class="sm:col-span-2">
                         <label class="block text-xs font-bold text-slate-700 mb-1">سعر البيع الافتراضي للكيلو (ج.م)</label>
                         <input type="number" id="inv-sell-kg" value="0" min="0" step="0.5" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm outline-none focus:border-blue-600">
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label class="block text-xs font-bold text-slate-700 mb-1">سعر بيع الكرتونة (ج.م)</label>
+                        <input type="number" id="inv-sell-carton" min="0" step="0.5" placeholder="لو سبته فاضي = سعر الكيلو × وزن الكرتونة" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm outline-none focus:border-blue-600">
                     </div>
                 </div>
                 <div class="flex gap-2.5 pt-2">
@@ -1830,6 +1835,9 @@
                 document.getElementById('inv-buy-carton').value = i.buyPriceCarton;
                 document.getElementById('inv-buy-kg').value = i.buyPriceKg;
                 document.getElementById('inv-sell-kg').value = i.defaultSellPriceKg || 0;
+                document.getElementById('inv-sell-carton').value = i.defaultSellPriceCarton || '';
+                document.getElementById('inv-loose').checked = !!i.loose;
+                setTimeout(window.toggleLoose);
             } else {
                 document.getElementById('inv-modal-title').textContent = 'إضافة صنف / وزن جديد';
                 document.getElementById('inv-name').value = 'بلح سيوى فاخر';
@@ -1851,6 +1859,22 @@
             }
         };
 
+        window.toggleLoose = () => {
+            const loose = document.getElementById('inv-loose').checked;
+            if (loose) {
+                document.getElementById('inv-weight').value = 1;
+                document.getElementById('inv-closed').value = 0;
+                window.syncBuyPrices('weight');
+            }
+            ['inv-weight', 'inv-closed', 'inv-buy-carton', 'inv-sell-carton'].forEach(id => {
+                const box = document.getElementById(id).parentElement;
+                box.classList.toggle('hidden', loose);
+                document.getElementById(id).required = !loose && id !== 'inv-sell-carton';
+            });
+            document.getElementById('inv-open-kg').parentElement.querySelector('label').textContent = loose ? 'الكمية الموجودة (كجم)' : 'الوزن المتبقي في المفتوحة (كجم)';
+        };
+        document.getElementById('inv-loose').form.addEventListener('reset', () => setTimeout(window.toggleLoose));
+
         window.saveInventoryItem = async (e) => {
             e.preventDefault();
             const id = document.getElementById('inv-id').value;
@@ -1864,7 +1888,9 @@
                 minAlertKg: parseFloat(document.getElementById('inv-min-kg').value) || 20,
                 buyPriceCarton: parseFloat(document.getElementById('inv-buy-carton').value) || 0,
                 buyPriceKg: parseFloat(document.getElementById('inv-buy-kg').value) || 0,
-                defaultSellPriceKg: parseFloat(document.getElementById('inv-sell-kg').value) || 0
+                defaultSellPriceKg: parseFloat(document.getElementById('inv-sell-kg').value) || 0,
+                defaultSellPriceCarton: parseFloat(document.getElementById('inv-sell-carton').value) || 0,
+                loose: document.getElementById('inv-loose').checked
             };
             if (id) {
                 await dbUpdate('sd_inventory', id, data);
@@ -1957,11 +1983,14 @@
 
         window.onPosItemChange = () => {
             const id = document.getElementById('pos-item-select').value;
-            const unit = document.getElementById('pos-unit-select').value;
+            const unitSelect = document.getElementById('pos-unit-select');
             const item = state.inventory.find(x => x.id === id);
             if (!item) return;
+            if (item.loose) unitSelect.value = 'kg';
+            unitSelect.disabled = !!item.loose;
+            const unit = unitSelect.value;
             const sellKg = Number(item.defaultSellPriceKg || item.buyPriceKg || 0);
-            document.getElementById('pos-unit-price').value = unit === 'carton' ? (sellKg * item.cartonWeight) : sellKg;
+            document.getElementById('pos-unit-price').value = unit === 'carton' ? (Number(item.defaultSellPriceCarton) || sellKg * item.cartonWeight) : sellKg;
         };
 
         window.setPosPaymentType = (type) => {
@@ -2621,7 +2650,7 @@
             if (unit === 'carton') newClosed += qty;
             else {
                 newOpenKg += qty;
-                if (newOpenKg >= item.cartonWeight) {
+                if (!item.loose && newOpenKg >= item.cartonWeight) {
                     const extra = Math.floor(newOpenKg / item.cartonWeight);
                     newClosed += extra;
                     newOpenKg = Math.round((newOpenKg % item.cartonWeight) * 100) / 100;

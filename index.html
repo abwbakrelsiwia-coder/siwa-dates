@@ -1818,10 +1818,73 @@
                         <td class="py-3 px-4 font-bold text-slate-800">${m.itemName}</td>
                         <td class="py-3 px-4 font-semibold">${m.desc}</td>
                         <td class="py-3 px-4 text-xs text-slate-600">${m.employeeName || ''}</td>
-                        <td class="py-3 px-4 text-xs text-slate-500">${m.ref || ''}</td>
+                        <td class="py-3 px-4 text-xs text-slate-500">${m.ref || ''} ${m.returned ? '' : `<button onclick="returnMovement('${m.id}')" class="perm-inventory px-2 py-1 bg-amber-50 text-amber-700 rounded-lg font-bold">استرجاع</button>`}</td>
                     </tr>
                 `).join('');
         }
+
+        window.editSupplierPayment = (id) => {
+            const t = state.treasury.find(x => x.id === id);
+            const sup = t && state.suppliers.find(x => x.id === t.partyId);
+            if (!sup) return;
+            window.closePrintModal();
+            const box = document.createElement('div');
+            box.style.cssText = 'position:fixed;inset:0;z-index:45;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:16px';
+            box.innerHTML = `<form class="bg-white rounded-2xl p-5 w-full max-w-sm space-y-3">
+                <h3 class="font-extrabold">تعديل دفعة المورد ${sup.name}</h3>
+                <input type="number" min="0.01" step="0.01" required value="${t.amount}" class="w-full px-3 py-2 rounded-xl border border-slate-200">
+                <div class="flex gap-2"><button type="submit" class="flex-1 py-2.5 bg-blue-600 text-white rounded-xl font-bold">حفظ</button><button type="button" class="px-4 bg-slate-100 rounded-xl font-bold">إلغاء</button></div>
+            </form>`;
+            box.querySelector('button[type=button]').onclick = () => box.remove();
+            box.querySelector('form').onsubmit = async (e) => {
+                e.preventDefault();
+                const amount = Number(box.querySelector('input').value);
+                const delta = amount - Number(t.amount);
+                const buy = t.category === 'مشتريات بضاعة' ? purchaseCash({ supplierId: sup.id, paid: t.amount }) && state.purchases.find(x => x.supplierId === sup.id && Number(x.paid) === Number(t.amount)) : null;
+                const balance = Number(sup.balance || 0) - delta;
+                if (!(amount > 0) || balance < -0.001 || (buy && amount > buy.total)) return showToast('المبلغ أكبر من المستحق', 'error');
+                box.querySelector('button[type=submit]').disabled = true;
+                await dbUpdate('sd_treasury', t.id, { amount });
+                await dbUpdate('sd_suppliers', sup.id, { balance });
+                if (buy) await dbUpdate('sd_purchases', buy.id, { paid: amount, remaining: buy.total - amount });
+                box.remove();
+                showToast('تم تعديل الدفعة');
+            };
+            document.body.appendChild(box);
+        };
+
+        window.returnMovement = (id) => {
+            const m = state.movements.find(x => x.id === id);
+            if (!m || m.returned) return;
+            const item = state.inventory.find(i => `${i.name} (${i.cartonWeight} كجم)` === m.itemName);
+            if (!item) return showToast('الصنف ده مش موجود بنفس الاسم', 'error');
+            const text = String(m.desc).replace(/,/g, '');
+            const cartons = Number(text.match(/([\d.]+) كرتونة/)?.[1] || 0);
+            const kg = Number((text.match(/\+ ([\d.]+) كجم/) || text.match(/([\d.]+) كيلو/))?.[1] || 0);
+            if (!cartons && !kg) return showToast('مفيش كمية تترجع', 'error');
+            const isOut = m.type === 'out';
+            showConfirm(`استرجاع ${m.desc}؟ الكمية ${isOut ? 'هترجع للمخزن' : 'هتتخصم من المخزن'}. الفلوس مش هتتغير.`, async () => {
+                try {
+                    let next = { ...item };
+                    if (isOut) {
+                        next.closedCartons = Number(item.closedCartons || 0) + cartons;
+                        let open = Number(item.openRemainingKg || 0) + kg;
+                        while (!item.loose && open >= item.cartonWeight) { next.closedCartons++; open -= item.cartonWeight; }
+                        next.openRemainingKg = Math.round(open * 100) / 100;
+                        next.openCartons = open > 0 ? 1 : 0;
+                    } else {
+                        if (cartons) next = { ...next, ...computeStockAfterDeduction(next, 'carton', cartons) };
+                        if (kg) next = { ...next, ...computeStockAfterDeduction(next, 'kg', kg) };
+                    }
+                    await dbUpdate('sd_stock_movements', id, { returned: true });
+                    await dbUpdate('sd_inventory', item.id, { closedCartons: next.closedCartons, openCartons: next.openCartons, openRemainingKg: next.openRemainingKg });
+                    await dbAdd('sd_stock_movements', { type: isOut ? 'in' : 'out', itemName: m.itemName, desc: m.desc, employeeName: currentProfile.name, ref: `استرجاع: ${m.ref || ''}`, returned: true });
+                    showToast('تم الاسترجاع');
+                } catch (err) {
+                    showToast(err.message || 'تعذر الاسترجاع', 'error');
+                }
+            });
+        };
 
         window.newItemFromPurchase = () => {
             window.openInventoryModal();
@@ -2690,7 +2753,9 @@
                 <p class="text-sm my-2">المورد: <strong>${x.name}</strong> | الهاتف: ${x.phone || '—'} | المستحق له: <strong>${fmtMoney(x.balance)}</strong></p>
                 <table class="w-full text-right text-sm"><tr class="bg-blue-700 text-white">${['التاريخ', 'البيان', 'مشتريات', 'مدفوعات', 'الرصيد'].map(v => `<th class="py-2 px-2">${v}</th>`).join('')}</tr>${rows}</table>
                 <div class="no-print mt-6">
-                    <h2 class="font-extrabold mb-2">كل فواتير الشراء (${list.length})</h2>
+                    <h2 class="font-extrabold mb-2">الدفعات</h2>
+                    ${state.treasury.filter(t => t.partyId === id && t.type === 'out').map(t => `<div class="flex items-center gap-2 border-b py-2 text-sm"><span class="flex-1">${fmtDate(t.createdAt)} | ${t.desc} | ${fmtMoney(t.amount)}</span><button onclick="editSupplierPayment('${t.id}')" class="perm-delete px-2 py-1 bg-slate-100 text-slate-700 rounded-lg text-xs font-bold">تعديل</button><button onclick="closePrintModal(); deleteTreasuryEntry('${t.id}')" class="perm-delete px-2 py-1 bg-rose-50 text-rose-600 rounded-lg text-xs font-bold">حذف</button></div>`).join('') || '<p class="text-sm text-slate-400">لا توجد دفعات</p>'}
+                    <h2 class="font-extrabold my-2">كل فواتير الشراء (${list.length})</h2>
                     ${list.map(v => `<div class="flex items-center gap-2 border-b py-2 text-sm"><span class="flex-1">${fmtDate(v.createdAt)} | ${v.itemName} | ${fmtMoney(v.total)}</span><button onclick="deletePurchase('${v.id}')" class="perm-delete px-2 py-1 bg-rose-50 text-rose-600 rounded-lg text-xs font-bold">حذف</button></div>`).join('') || '<p class="text-sm text-slate-400">لا توجد فواتير</p>'}
                 </div>`;
             window.openModal('print-modal');
@@ -2890,7 +2955,7 @@
                         <td class="py-3 px-4 text-xs font-bold text-slate-700">${t.category}</td>
                         <td class="py-3 px-4 text-sm">${t.desc}</td>
                         <td class="py-3 px-4 font-extrabold ${t.type === 'in' ? 'text-emerald-700' : 'text-rose-600'}">${fmtMoney(t.amount)}</td>
-                        <td class="py-3 px-4 text-xs text-slate-500">${t.employeeName || ''} <button onclick="deleteTreasuryEntry('${t.id}')" class="perm-delete px-2 py-1 bg-rose-50 text-rose-600 rounded-lg font-bold">حذف</button></td>
+                        <td class="py-3 px-4 text-xs text-slate-500">${t.employeeName || ''} ${t.type === 'out' && t.partyId ? `<button onclick="editSupplierPayment('${t.id}')" class="perm-delete px-2 py-1 bg-slate-100 text-slate-700 rounded-lg font-bold">تعديل</button>` : ''} <button onclick="deleteTreasuryEntry('${t.id}')" class="perm-delete px-2 py-1 bg-rose-50 text-rose-600 rounded-lg font-bold">حذف</button></td>
                     </tr>
                 `).join('');
         }

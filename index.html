@@ -1394,7 +1394,10 @@
             return d.toLocaleDateString('ar-EG', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
         };
         const toDateObj = (ts) => ts?.toDate ? ts.toDate() : new Date(ts || Date.now());
-        const hasPerm = (p) => currentProfile.role === 'admin' || !!currentProfile.permissions?.[p];
+        const isStaff = () => currentProfile.role !== 'admin';
+        const myId = () => currentUser?.uid || currentProfile.email || currentProfile.name;
+        const isMine = (x) => x.createdByUid ? x.createdByUid === myId() : x.employeeName === currentProfile.name;
+        const hasPerm = (p) => !isStaff() || p === 'canEditPrices';
 
         function showToast(msg, type = 'success') {
             const c = document.getElementById('toast-container');
@@ -1607,7 +1610,8 @@
 
             document.getElementById('login-screen').classList.add('hidden');
             document.getElementById('app-shell').classList.remove('hidden');
-            window.switchSection('dashboard');
+            document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('hidden', isStaff() && b.dataset.nav !== 'pos'));
+            window.switchSection(isStaff() ? 'pos' : 'dashboard');
             renderAll();
         }
 
@@ -1633,6 +1637,7 @@
                 unsubscribers.push(onSnapshot(collection(db, colName), (snap) => {
                     state[key] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
                     state[key].sort((a, b) => toDateObj(b.createdAt) - toDateObj(a.createdAt));
+                    if (key === 'sales' && isStaff()) state.sales = state.sales.filter(isMine);
                     renderAll();
                 }, (err) => console.error(colName, err)));
             });
@@ -1660,6 +1665,7 @@
         // NAVIGATION
         // ==========================================
         window.switchSection = (id) => {
+            if (isStaff()) id = 'pos';
             document.querySelectorAll('.app-section').forEach(s => s.classList.add('hidden'));
             const t = document.getElementById(`section-${id}`);
             if (t) t.classList.remove('hidden');
@@ -2272,7 +2278,7 @@
                     });
                 }
                 // 5. Save Sale Invoice
-                const invId = await dbAdd('sd_sales', {
+                const invId = await dbAdd('sd_sales', { createdByUid: myId(),
                     invoiceNumber,
                     customerId,
                     customerName,
@@ -2297,7 +2303,7 @@
         window.renderSalesList = () => {
             const q = document.getElementById('sales-search').value.trim().toLowerCase();
             const f = document.getElementById('sales-filter-type').value;
-            const list = state.sales.filter(s => {
+            const list = state.sales.filter(s => !isStaff() || isMine(s)).filter(s => {
                 if (f !== 'all' && s.paymentType !== f) return false;
                 return (s.invoiceNumber || '').toLowerCase().includes(q) || (s.customerName || '').toLowerCase().includes(q) || (s.employeeName || '').toLowerCase().includes(q);
             });

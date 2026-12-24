@@ -95,6 +95,9 @@
     </style>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#2563eb">
+    <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');</script>
 </head>
 <body class="min-h-screen antialiased bg-slate-50 text-slate-900">
 
@@ -1771,6 +1774,7 @@
                         <div class="flex items-center gap-2">
                             <span class="font-extrabold text-blue-700">${fmtMoney(s.total)}</span>
                             <button onclick="deleteSale('${s.id}')" class="perm-delete px-2.5 py-1 text-rose-600 bg-rose-50 rounded-lg text-xs font-bold">حذف</button>
+                            <button onclick="editSale('${s.id}')" class="perm-delete px-2.5 py-1 bg-amber-50 text-amber-700 rounded-lg text-xs font-bold">تعديل</button>
                             <button onclick="viewInvoicePDF('${s.id}')" class="text-slate-400 hover:text-blue-600"><i class="fa-solid fa-file-pdf"></i></button>
                         </div>
                     </div>
@@ -1890,6 +1894,73 @@
                     showToast(err.message || 'تعذر الاسترجاع', 'error');
                 }
             });
+        };
+
+        window.editSale = (id) => {
+            const inv = state.sales.find(x => x.id === id);
+            if (!inv || isStaff()) return;
+            const cls = 'w-full px-2 py-2 rounded-lg border border-slate-200';
+            const box = document.createElement('div');
+            box.style.cssText = 'position:fixed;inset:0;z-index:45;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:16px';
+            box.innerHTML = `<form class="bg-white rounded-2xl p-5 w-full max-w-md space-y-3 text-sm" style="max-height:90vh;overflow:auto">
+                <h3 class="font-extrabold">تعديل فاتورة ${inv.invoiceNumber}</h3>
+                ${inv.items.map((l, n) => `<div class="border-b pb-2"><b>${l.name} (${l.unit === 'carton' ? 'كرتونة' : 'كيلو'})</b><div class="flex gap-2"><label class="flex-1">الكمية<input name="q${n}" type="number" min="0" step="${l.unit === 'carton' ? 1 : 0.01}" value="${l.qty}" required class="${cls}"></label><label class="flex-1">السعر<input name="p${n}" type="number" min="0" step="0.01" value="${l.unitPrice}" required class="${cls}"></label></div></div>`).join('')}
+                <label class="block">الخصم<input name="discount" type="number" min="0" step="0.01" value="${inv.discount || 0}" class="${cls}"></label>
+                <label class="block">المدفوع وقت البيع<input name="paid" type="number" min="0" step="0.01" value="${inv.paid || 0}" class="${cls}"></label>
+                <div class="flex gap-2"><button type="submit" class="flex-1 py-2.5 bg-blue-600 text-white rounded-xl font-bold">حفظ التعديل</button><button type="button" class="px-4 bg-slate-100 rounded-xl font-bold">إلغاء</button></div>
+            </form>`;
+            box.querySelector('button[type=button]').onclick = () => box.remove();
+            box.querySelector('form').onsubmit = async (e) => {
+                e.preventDefault();
+                const f = e.target.elements;
+                const round = v => Math.round(v * 100) / 100;
+                try {
+                    const stock = {};
+                    const items = [];
+                    inv.items.forEach((l, n) => {
+                        const qty = Number(f['q' + n].value), unitPrice = Number(f['p' + n].value);
+                        const diff = round(qty - l.qty);
+                        if (diff) {
+                            const item = stock[l.itemId] || state.inventory.find(x => x.id === l.itemId);
+                            if (!item) throw new Error(`الصنف ${l.name} اتحذف، مينفعش تغير كميته`);
+                            let next = { ...item };
+                            if (diff > 0) next = { ...next, ...computeStockAfterDeduction(item, l.unit, diff) };
+                            else if (l.unit === 'carton') next.closedCartons = Number(item.closedCartons || 0) - diff;
+                            else {
+                                let open = Number(item.openRemainingKg || 0) - diff;
+                                while (!item.loose && open >= item.cartonWeight) { next.closedCartons++; open -= item.cartonWeight; }
+                                next.openRemainingKg = round(open);
+                                next.openCartons = open > 0 ? 1 : 0;
+                            }
+                            stock[l.itemId] = next;
+                        }
+                        if (qty > 0) items.push({ ...l, qty, unitPrice, totalKg: round(l.totalKg / l.qty * qty), total: round(qty * unitPrice) });
+                    });
+                    const subtotal = round(items.reduce((a, l) => a + l.total, 0));
+                    const discount = Number(f.discount.value) || 0;
+                    const total = round(subtotal - discount);
+                    const paid = Number(f.paid.value) || 0;
+                    const remaining = round(total - paid);
+                    const cust = state.customers.find(c => c.id === inv.customerId);
+                    if (!items.length) throw new Error('لازم صنف واحد على الأقل، أو احذف الفاتورة');
+                    if (total < 0 || remaining < 0) throw new Error('الخصم أو المدفوع أكبر من الفاتورة');
+                    if (!cust && remaining > 0) throw new Error('العميل النقدي لازم يدفع الفاتورة كاملة');
+                    box.querySelector('button[type=submit]').disabled = true;
+                    const cash = state.treasury.find(t => t.type === 'in' && !t.partyId && Number(t.amount) === Number(inv.paid) && (t.desc || '').startsWith(`فاتورة بيع ${inv.invoiceNumber} -`));
+                    const delta = round(remaining - Number(inv.remaining || 0));
+                    for (const [itemId, x] of Object.entries(stock)) await dbUpdate('sd_inventory', itemId, { closedCartons: x.closedCartons, openCartons: x.openCartons, openRemainingKg: x.openRemainingKg });
+                    await dbUpdate('sd_sales', id, { items, subtotal, discount, total, paid, remaining, paymentType: remaining > 0 ? 'credit' : 'cash' });
+                    if (cust && delta) await dbUpdate('sd_customers', cust.id, { balance: round(Number(cust.balance || 0) + delta) });
+                    if (cash && paid > 0) await dbUpdate('sd_treasury', cash.id, { amount: paid });
+                    else if (cash) await dbDelete('sd_treasury', cash.id);
+                    else if (paid !== Number(inv.paid)) await dbAdd('sd_treasury', { type: 'in', amount: round(paid - Number(inv.paid)), category: 'تعديل فاتورة', desc: `فاتورة بيع ${inv.invoiceNumber} - تعديل`, employeeName: currentProfile.name });
+                    box.remove();
+                    showToast('تم تعديل الفاتورة');
+                } catch (err) {
+                    showToast(err.message || 'تعذر تعديل الفاتورة', 'error');
+                }
+            };
+            document.body.appendChild(box);
         };
 
         window.newItemFromPurchase = () => {
@@ -2377,7 +2448,7 @@
             box.dir = 'rtl';
             box.style.cssText = 'position:fixed;left:-9999px;top:0;width:700px;padding:36px;background:#fff;color:#111;font-family:Cairo,sans-serif';
             const cell = v => `<td style="border:1px solid #999;padding:8px">${v}</td>`;
-            box.innerHTML = `<h1 style="font-size:24px;font-weight:800">${st.storeName}</h1>
+            box.innerHTML = `${st.logo?.startsWith('data:') ? `<img src="${st.logo}" style="max-height:90px">` : ''}<h1 style="font-size:24px;font-weight:800">${st.storeName}</h1>
                 <p>${st.phone || ''} ${st.address || ''}</p>
                 <p>فاتورة ${inv.invoiceNumber}<br>التاريخ: ${fmtDate(inv.createdAt)}<br>العميل: ${inv.customerName}</p>
                 <table style="width:100%;border-collapse:collapse;margin:16px 0">
@@ -3297,7 +3368,21 @@
             const file = e.target.files[0];
             if (!file) return;
             const reader = new FileReader();
-            reader.onload = () => { document.getElementById('set-store-logo').value = reader.result; };
+            reader.onload = () => {
+                const img = new Image();
+                img.onload = () => {
+                    const k = Math.min(1, 300 / Math.max(img.width, img.height));
+                    const c = document.createElement('canvas');
+                    c.width = Math.round(img.width * k);
+                    c.height = Math.round(img.height * k);
+                    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+                    const input = document.getElementById('set-store-logo');
+                    input.value = c.toDataURL('image/png');
+                    input.form.requestSubmit();
+                };
+                img.onerror = () => showToast('الصورة دي مش مدعومة، جرّب PNG أو JPG', 'error');
+                img.src = reader.result;
+            };
             reader.readAsDataURL(file);
         };
 

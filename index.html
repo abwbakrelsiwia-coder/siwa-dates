@@ -1106,6 +1106,7 @@
                         <label class="block text-xs font-bold text-slate-700 mb-1">المورد *</label>
                         <select id="pur-supplier" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold outline-none focus:border-blue-600"></select>
                         <button type="button" onclick="newSupplierFromPurchase()" class="mt-2 px-2.5 py-1 bg-blue-50 text-blue-700 rounded-lg text-xs font-bold">+ مورد جديد</button>
+                        <button type="button" onclick="openMoneyInvoice()" class="mt-2 px-2.5 py-1 bg-amber-50 text-amber-700 rounded-lg text-xs font-bold">فاتورة فلوس بس (من غير مخزون)</button>
                     </div>
                     <div class="sm:col-span-2">
                         <label class="block text-xs font-bold text-slate-700 mb-1">الصنف / وزن الكرتونة *</label>
@@ -1963,6 +1964,40 @@
             document.body.appendChild(box);
         };
 
+        window.openMoneyInvoice = () => {
+            const supplierId = document.getElementById('pur-supplier').value;
+            const sup = state.suppliers.find(x => x.id === supplierId);
+            if (!sup) return showToast('اختر المورد الأول', 'error');
+            window.closeModal('purchase-modal');
+            const cls = 'w-full px-3 py-2 rounded-xl border border-slate-200';
+            const box = document.createElement('div');
+            box.style.cssText = 'position:fixed;inset:0;z-index:45;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:16px';
+            box.innerHTML = `<form class="bg-white rounded-2xl p-5 w-full max-w-sm space-y-3 text-sm">
+                <h3 class="font-extrabold">فاتورة فلوس بس: ${sup.name}</h3>
+                <input name="amount" type="number" min="0.01" step="0.01" required placeholder="المبلغ اللي عليك" class="${cls}">
+                <input name="note" placeholder="البيان (مثلاً: حساب قديم)" class="${cls}">
+                <div class="flex gap-2"><button type="submit" class="flex-1 py-2.5 bg-blue-600 text-white rounded-xl font-bold">حفظ</button><button type="button" class="px-4 bg-slate-100 rounded-xl font-bold">إلغاء</button></div>
+            </form>`;
+            box.querySelector('button[type=button]').onclick = () => box.remove();
+            box.querySelector('form').onsubmit = async (e) => {
+                e.preventDefault();
+                const f = e.target.elements;
+                const amount = Number(f.amount.value);
+                if (!(amount > 0)) return showToast('اكتب المبلغ', 'error');
+                box.querySelector('button[type=submit]').disabled = true;
+                try {
+                    await dbAdd('sd_purchases', { supplierId, supplierName: sup.name, itemName: f.note.value.trim() || 'مديونية', unit: 'money', qty: 0, totalKg: 0, price: amount, total: amount, paid: 0, remaining: amount, employeeName: currentProfile.name });
+                    const fresh = state.suppliers.find(x => x.id === supplierId);
+                    await dbUpdate('sd_suppliers', supplierId, { balance: Number(fresh.balance || 0) + amount });
+                    box.remove();
+                    showToast('تم تسجيل المبلغ على حسابك للمورد');
+                } catch (err) {
+                    showToast('حصل خطأ، راجع سجل المشتريات قبل ما تعيد', 'error');
+                }
+            };
+            document.body.appendChild(box);
+        };
+
         window.newItemFromPurchase = () => {
             window.openInventoryModal();
             window.quickPurchase = true;
@@ -2724,7 +2759,7 @@
                         <td class="py-3 px-4 text-xs text-slate-500"><button onclick="deletePurchase('${p.id}')" class="perm-delete bg-rose-50 text-rose-600 px-2.5 py-1 rounded-lg text-xs font-bold">حذف</button> ${fmtDate(p.createdAt)}</td>
                         <td class="py-3 px-4 font-bold">${p.supplierName}</td>
                         <td class="py-3 px-4">${p.itemName}</td>
-                        <td class="py-3 px-4 text-xs font-bold">${p.qty} ${p.unit === 'carton' ? 'كرتونة' : 'كيلو'} (${fmtKg(p.totalKg)})</td>
+                        <td class="py-3 px-4 text-xs font-bold">${p.unit === 'money' ? 'فلوس بس' : `${p.qty} ${p.unit === 'carton' ? 'كرتونة' : 'كيلو'} (${fmtKg(p.totalKg)})`}</td>
                         <td class="py-3 px-4 font-bold">${fmtMoney(p.total)}</td>
                         <td class="py-3 px-4 text-emerald-700">${fmtMoney(p.paid)}</td>
                         <td class="py-3 px-4 text-rose-600 font-bold">${fmtMoney(p.remaining)}</td>

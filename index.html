@@ -389,6 +389,7 @@
                 <div class="flex gap-2 border-b border-slate-200 pb-2">
                     <button onclick="switchInvTab('stock')" id="inv-tab-btn-stock" class="px-4 py-2 rounded-xl text-sm font-bold bg-blue-600 text-white transition">المخزون الحالي</button>
                     <button onclick="switchInvTab('movements')" id="inv-tab-btn-movements" class="px-4 py-2 rounded-xl text-sm font-bold bg-white text-slate-600 border border-slate-200 hover:bg-blue-50 transition">سجل حركات الدخول والخروج</button>
+                <button type="button" onclick="openFullLog()" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-sm font-bold">السجل الكامل</button>
                 </div>
 
                 <!-- Tab 1: Current Stock -->
@@ -1867,6 +1868,7 @@
         window.returnMovement = (id) => {
             const m = state.movements.find(x => x.id === id);
             if (!m || m.returned) return;
+            if (m.type === 'out' && /^فاتورة بيع /.test(m.ref || '')) return returnSale(m);
             const item = state.inventory.find(i => `${i.name} (${i.cartonWeight} كجم)` === m.itemName);
             if (!item) return showToast('الصنف ده مش موجود بنفس الاسم', 'error');
             const text = String(m.desc).replace(/,/g, '');
@@ -1900,6 +1902,7 @@
         window.editSale = (id) => {
             const inv = state.sales.find(x => x.id === id);
             if (!inv || isStaff()) return;
+            if (inv.returned) return showToast('الفاتورة دي فيها مرتجع، مينفعش تتعدل', 'error');
             const cls = 'w-full px-2 py-2 rounded-lg border border-slate-200';
             const box = document.createElement('div');
             box.style.cssText = 'position:fixed;inset:0;z-index:45;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:16px';
@@ -1947,7 +1950,7 @@
                     if (total < 0 || remaining < 0) throw new Error('الخصم أو المدفوع أكبر من الفاتورة');
                     if (!cust && remaining > 0) throw new Error('العميل النقدي لازم يدفع الفاتورة كاملة');
                     box.querySelector('button[type=submit]').disabled = true;
-                    const cash = state.treasury.find(t => t.type === 'in' && !t.partyId && Number(t.amount) === Number(inv.paid) && (t.desc || '').startsWith(`فاتورة بيع ${inv.invoiceNumber} -`));
+                    const cash = state.treasury.find(t => t.type === 'in' && !t.partyId && Number(t.amount) === Number(inv.origPaid ?? inv.paid) && (t.desc || '').startsWith(`فاتورة بيع ${inv.invoiceNumber} -`));
                     const delta = round(remaining - Number(inv.remaining || 0));
                     for (const [itemId, x] of Object.entries(stock)) await dbUpdate('sd_inventory', itemId, { closedCartons: x.closedCartons, openCartons: x.openCartons, openRemainingKg: x.openRemainingKg });
                     await dbUpdate('sd_sales', id, { items, subtotal, discount, total, paid, remaining, paymentType: remaining > 0 ? 'credit' : 'cash' });
@@ -1996,6 +1999,77 @@
                 }
             };
             document.body.appendChild(box);
+        };
+
+        function returnSale(m) {
+            const inv = state.sales.find(x => `فاتورة بيع ${x.invoiceNumber}` === m.ref);
+            const item = state.inventory.find(i => `${i.name} (${i.cartonWeight} كجم)` === m.itemName);
+            if (!inv || !item) return showToast('الفاتورة أو الصنف مش موجودين', 'error');
+            const unit = String(m.desc).includes('كرتونة') ? 'carton' : 'kg';
+            const n = inv.items.findIndex(l => l.itemId === item.id && l.unit === unit);
+            if (n < 0) return showToast('الصنف ده اترجع بالكامل قبل كده', 'error');
+            const line = inv.items[n];
+            const round = v => Math.round(v * 100) / 100;
+            const box = document.createElement('div');
+            box.style.cssText = 'position:fixed;inset:0;z-index:45;background:rgba(15,23,42,.6);display:flex;align-items:center;justify-content:center;padding:16px';
+            box.innerHTML = `<form class="bg-white rounded-2xl p-5 w-full max-w-sm space-y-3 text-sm">
+                <h3 class="font-extrabold">مرتجع من فاتورة ${inv.invoiceNumber}</h3>
+                <p>${line.name} | المباع: ${line.qty} ${unit === 'carton' ? 'كرتونة' : 'كيلو'}</p>
+                <input type="number" min="0.01" max="${line.qty}" step="${unit === 'carton' ? 1 : 0.01}" value="${line.qty}" required class="w-full px-3 py-2 rounded-xl border border-slate-200">
+                <div class="flex gap-2"><button type="submit" class="flex-1 py-2.5 bg-amber-600 text-white rounded-xl font-bold">استرجاع</button><button type="button" class="px-4 bg-slate-100 rounded-xl font-bold">إلغاء</button></div>
+            </form>`;
+            box.querySelector('button[type=button]').onclick = () => box.remove();
+            box.querySelector('form').onsubmit = async (e) => {
+                e.preventDefault();
+                const qty = Number(box.querySelector('input').value);
+                if (!(qty > 0) || qty > line.qty) return showToast('الكمية غير صحيحة', 'error');
+                box.querySelector('button[type=submit]').disabled = true;
+                const ratio = inv.subtotal > 0 ? inv.total / inv.subtotal : 1;
+                const value = Math.min(Number(inv.total), round(qty * line.unitPrice * ratio));
+                const debtCut = Math.min(value, Number(inv.remaining || 0));
+                const cashBack = round(value - debtCut);
+                const kg = round(line.totalKg / line.qty * qty);
+                const items = inv.items.map((l, k) => k !== n ? l : { ...l, qty: round(l.qty - qty), totalKg: round(l.totalKg - kg), total: round((l.qty - qty) * l.unitPrice) }).filter(l => l.qty > 0);
+                const subtotal = round(items.reduce((a, l) => a + l.total, 0));
+                const total = round(inv.total - value);
+                try {
+                    let closed = Number(item.closedCartons || 0), open = Number(item.openRemainingKg || 0);
+                    if (unit === 'carton') closed += qty;
+                    else {
+                        open += qty;
+                        while (!item.loose && open >= item.cartonWeight) { closed++; open -= item.cartonWeight; }
+                    }
+                    await dbUpdate('sd_inventory', item.id, { closedCartons: closed, openRemainingKg: round(open), openCartons: open > 0 ? 1 : 0 });
+                    await dbUpdate('sd_sales', inv.id, { items, subtotal, total, discount: round(subtotal - total), remaining: round(inv.remaining - debtCut), paid: round(inv.paid - cashBack), origPaid: inv.origPaid ?? inv.paid, returned: true });
+                    const cust = state.customers.find(c => c.id === inv.customerId);
+                    if (cust && debtCut) await dbUpdate('sd_customers', cust.id, { balance: round(Number(cust.balance || 0) - debtCut) });
+                    if (cashBack) await dbAdd('sd_treasury', { type: 'out', amount: cashBack, category: 'مرتجع مبيعات', desc: `مرتجع فاتورة ${inv.invoiceNumber} - ${inv.customerName}`, saleId: inv.id, employeeName: currentProfile.name });
+                    if (!items.some(l => l.itemId === item.id && l.unit === unit)) await dbUpdate('sd_stock_movements', m.id, { returned: true });
+                    await dbAdd('sd_stock_movements', { type: 'in', itemName: m.itemName, desc: `${qty} ${unit === 'carton' ? 'كرتونة' : 'كيلو'}`, employeeName: currentProfile.name, ref: `مرتجع فاتورة ${inv.invoiceNumber} | من الخزنة ${fmtMoney(cashBack)} | من الدين ${fmtMoney(debtCut)}`, returned: true });
+                    box.remove();
+                    showToast(`تم المرتجع: ${fmtMoney(cashBack)} من الخزنة، ${fmtMoney(debtCut)} من دين العميل`);
+                } catch (err) {
+                    showToast('حصل خطأ أثناء المرتجع، راجع المخزون والخزنة', 'error');
+                }
+            };
+            document.body.appendChild(box);
+        }
+
+        window.openFullLog = () => {
+            const unitName = u => u === 'carton' ? 'كرتونة' : 'كيلو';
+            const rows = [
+                ...state.sales.map(x => [x.createdAt, 'بيع', `${x.invoiceNumber} | ${x.customerName} | ${(x.items || []).map(l => `${l.name}: ${l.qty} ${unitName(l.unit)} × ${l.unitPrice}`).join('، ')} | مدفوع ${fmtMoney(x.paid)} | باقي ${fmtMoney(x.remaining)}`, x.total, x.employeeName]),
+                ...state.purchases.map(x => [x.createdAt, 'شراء', `${x.supplierName} | ${x.itemName}${x.unit === 'money' ? '' : ` | ${x.qty} ${unitName(x.unit)}`} | مدفوع ${fmtMoney(x.paid)} | باقي ${fmtMoney(x.remaining)}`, x.total, x.employeeName]),
+                ...state.treasury.map(x => [x.createdAt, x.type === 'in' ? 'خزنة داخل' : 'خزنة خارج', `${x.category || ''} | ${x.desc || ''}`, x.amount, x.employeeName]),
+                ...state.movements.map(x => [x.createdAt, x.type === 'in' ? 'مخزن دخول' : 'مخزن خروج', `${x.itemName} | ${x.desc} | ${x.ref || ''}`, null, x.employeeName])
+            ].sort((a, b) => toDateObj(b[0]) - toDateObj(a[0]));
+            const td = v => `<td class="py-2 px-2 border-b align-top">${v}</td>`;
+            document.getElementById('wa-btn').classList.add('hidden');
+            document.getElementById('print-modal-title').textContent = 'السجل الكامل';
+            document.getElementById('printable-area').innerHTML = `<h1 class="text-xl font-extrabold mb-3">السجل الكامل</h1>
+                <table class="w-full text-right text-xs"><tr class="bg-blue-700 text-white">${['التاريخ', 'العملية', 'التفاصيل', 'المبلغ', 'الموظف'].map(v => `<th class="py-2 px-2">${v}</th>`).join('')}</tr>
+                ${rows.map(r => `<tr>${[fmtDate(r[0]), r[1], r[2], r[3] == null ? '—' : fmtMoney(r[3]), r[4] || ''].map(td).join('')}</tr>`).join('')}</table>`;
+            window.openModal('print-modal');
         };
 
         window.newItemFromPurchase = () => {
@@ -2443,8 +2517,9 @@
                     }
                     const cust = state.customers.find(c => c.id === inv.customerId);
                     if (cust && inv.remaining > 0) await dbUpdate('sd_customers', cust.id, { balance: Number(cust.balance || 0) - Number(inv.remaining) });
-                    const cash = state.treasury.find(t => t.type === 'in' && !t.partyId && Number(t.amount) === Number(inv.paid) && (t.desc || '').startsWith(`فاتورة بيع ${inv.invoiceNumber} -`));
+                    const cash = state.treasury.find(t => t.type === 'in' && !t.partyId && Number(t.amount) === Number(inv.origPaid ?? inv.paid) && (t.desc || '').startsWith(`فاتورة بيع ${inv.invoiceNumber} -`));
                     if (cash) await dbDelete('sd_treasury', cash.id);
+                    for (const t of state.treasury.filter(t => t.saleId === id)) await dbDelete('sd_treasury', t.id);
         }
 
         window.deleteSale = (id) => {
@@ -2462,6 +2537,7 @@
         window.deleteTreasuryEntry = (id) => {
             const t = state.treasury.find(x => x.id === id);
             if (!t) return;
+            if (t.saleId) return showToast('دي فلوس مرتجع، بتتمسح مع الفاتورة', 'error');
             if (state.sales.some(x => (t.desc || '').startsWith(`فاتورة بيع ${x.invoiceNumber} -`))) {
                 return showToast('الحركة دي تبع فاتورة، احذف الفاتورة نفسها', 'error');
             }

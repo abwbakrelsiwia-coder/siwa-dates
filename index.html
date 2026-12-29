@@ -2069,8 +2069,36 @@
             document.getElementById('printable-area').innerHTML = `<h1 class="text-xl font-extrabold mb-3">السجل الكامل</h1>
                 <table class="w-full text-right text-xs"><tr class="bg-blue-700 text-white">${['التاريخ', 'العملية', 'التفاصيل', 'المبلغ', 'الموظف'].map(v => `<th class="py-2 px-2">${v}</th>`).join('')}</tr>
                 ${rows.map(r => `<tr>${[fmtDate(r[0]), r[1], r[2], r[3] == null ? '—' : fmtMoney(r[3]), r[4] || ''].map(td).join('')}</tr>`).join('')}</table>`;
+            addLogSearch();
             window.openModal('print-modal');
         };
+
+        function addLogSearch() {
+            const area = document.getElementById('printable-area');
+            const norm = v => String(v).replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').toLowerCase().trim();
+            const round = v => Math.round(v * 100) / 100;
+            const box = document.createElement('div');
+            box.innerHTML = `<input type="search" placeholder="ابحث باسم الصنف..." class="no-print w-full px-3 py-2.5 mb-3 rounded-xl border border-slate-300 text-sm"><div class="mb-3"></div>`;
+            const table = area.querySelector('table');
+            area.insertBefore(box, table);
+            const [input, summary] = box.children;
+            input.oninput = () => {
+                const q = norm(input.value);
+                [...table.rows].slice(1).forEach(tr => tr.style.display = !q || norm(tr.textContent).includes(q) ? '' : 'none');
+                const items = q ? state.inventory.filter(i => norm(i.name).includes(q)) : [];
+                summary.innerHTML = q && !items.length ? '<p class="text-sm text-slate-500">مفيش صنف في المخزن بالاسم ده</p>' : items.map(i => {
+                    const lines = state.sales.flatMap(x => x.items || []).filter(l => l.itemId === i.id);
+                    const sum = (arr, key) => round(arr.reduce((t, l) => t + Number(l[key] || 0), 0));
+                    const closed = Number(i.closedCartons || 0), open = Number(i.openRemainingKg || 0);
+                    const stockKg = round((i.loose ? 0 : closed * i.cartonWeight) + open);
+                    return `<div class="p-3 mb-2 rounded-xl border border-blue-200 bg-blue-50 text-sm">
+                        <p class="font-extrabold">${i.name} ${i.loose ? '(فرط)' : `(${i.cartonWeight} كجم)`}</p>
+                        <p>في المخزن: <strong>${i.loose ? '' : `${closed} كرتونة + ${round(open)} كجم مفتوح = `}${stockKg} كجم</strong></p>
+                        <p>المتباع: <strong>${i.loose ? '' : `${sum(lines.filter(l => l.unit === 'carton'), 'qty')} كرتونة + ${sum(lines.filter(l => l.unit === 'kg'), 'qty')} كيلو = `}${sum(lines, 'totalKg')} كجم</strong> بقيمة ${fmtMoney(sum(lines, 'total'))}</p>
+                    </div>`;
+                }).join('');
+            };
+        }
 
         window.newItemFromPurchase = () => {
             window.openInventoryModal();

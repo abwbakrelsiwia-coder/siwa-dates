@@ -2100,6 +2100,17 @@
             };
         }
 
+        const lineHint = document.createElement('p');
+        lineHint.className = 'text-sm font-extrabold text-blue-700 mb-2';
+        const addBtnRow = document.querySelector('button[onclick="addPosItem()"]').parentElement;
+        addBtnRow.parentElement.insertBefore(lineHint, addBtnRow);
+        const showLineTotal = () => {
+            const qty = Number(document.getElementById('pos-qty').value) || 0;
+            const price = Number(document.getElementById('pos-unit-price').value) || 0;
+            lineHint.textContent = qty && price ? `إجمالي الصنف: ${qty} × ${price} = ${fmtMoney(qty * price)}` : '';
+        };
+        ['input', 'change', 'click'].forEach(ev => document.addEventListener(ev, () => setTimeout(showLineTotal)));
+
         window.newItemFromPurchase = () => {
             window.openInventoryModal();
             window.quickPurchase = true;
@@ -2591,8 +2602,8 @@
                 <p>${st.phone || ''} ${st.address || ''}</p>
                 <p>فاتورة ${inv.invoiceNumber}<br>التاريخ: ${fmtDate(inv.createdAt)}<br>العميل: ${inv.customerName}</p>
                 <table style="width:100%;border-collapse:collapse;margin:16px 0">
-                <tr>${['الصنف', 'الكمية', 'الإجمالي'].map(cell).join('')}</tr>
-                ${(inv.items || []).map(l => `<tr>${cell(l.name) + cell(`${l.qty} ${l.unit === 'carton' ? 'كرتونة' : 'كيلو'}`) + cell(fmtMoney(l.total))}</tr>`).join('')}
+                <tr>${['الصنف', 'الكمية', 'السعر', 'الإجمالي'].map(cell).join('')}</tr>
+                ${(inv.items || []).map(l => `<tr>${cell(l.name) + cell(`${l.qty} ${l.unit === 'carton' ? 'كرتونة' : 'كيلو'}`) + cell(fmtMoney(l.unitPrice)) + cell(fmtMoney(l.total))}</tr>`).join('')}
                 </table>
                 <p>${inv.discount > 0 ? `الخصم: ${fmtMoney(inv.discount)}<br>` : ''}<strong>الصافي: ${fmtMoney(inv.total)}</strong><br>المدفوع: ${fmtMoney(inv.paid)}<br>المتبقي: ${fmtMoney(inv.remaining)}</p>
                 <p>${st.footer || ''}</p>`;

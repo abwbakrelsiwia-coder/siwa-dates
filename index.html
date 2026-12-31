@@ -758,7 +758,6 @@ body.no-perm-inventory .sd-bottom{grid-template-columns:1fr}
 .inv-footer button[type="submit"]{flex:1}.inv-footer button[type="button"]{background:#f1f4f0}
 #inv-error{margin-bottom:8px;color:#ab2245;font-size:13px;font-weight:700}
 #pack-enable-wrap{padding:9px 13px;margin-top:16px;background:#eff5ee;border-radius:11px}
-#pack-fields{padding-top:14px}
 #pack-source-block .inv-balance{margin-bottom:0}
 #pack-all,#pack-price-note{font-size:11.5px;color:var(--quiet);font-weight:600;text-align:right}
 #pack-all{color:var(--leaf);font-weight:800;text-decoration:underline;text-underline-offset:3px}
@@ -810,6 +809,47 @@ body.no-perm-inventory .sd-bottom{grid-template-columns:1fr}
     .inv-footer button{padding:10px 13px}
 }
 
+/* Choose the source and destination independently when packing. */
+#inventory-switch-wrap{margin-bottom:12px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.pack-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;color:var(--palm);font-size:14px;font-weight:800}
+.pack-heading i,.pack-tabs i{margin-left:7px;font-size:12px}
+.pack-heading i{color:var(--gold)}
+#pack-source-toggle{padding:6px 10px;font-size:12px;line-height:1.5;color:var(--leaf);font-weight:800;background:#eff6ef;border-radius:9px}
+#pack-source-toggle:hover{background:#dfede1}
+#pack-source-info{margin:9px 0 0;padding:7px 12px}
+#pack-fields{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+#pack-enable-wrap:not([hidden])+#pack-fields{border-top:none;margin-top:0}
+.pack-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#eff3ed;padding:4px;border-radius:12px;margin-bottom:12px}
+.pack-tabs button{border-radius:9px;min-height:36px;font-weight:750;color:#496357;font-size:13px}
+.pack-tabs button[aria-pressed=true]{background:var(--palm);color:white;box-shadow:0 2px 4px #103e3515}
+.pack-tabs button[aria-pressed=true] i{color:#f7e3b5}
+.pack-tabs button:not(:disabled):hover:not([aria-pressed=true]){background:white}
+.pack-tabs button:disabled{cursor:not-allowed;opacity:.58}
+#pack-target-note{display:block;font-size:12px;color:var(--quiet);margin-top:6px}
+#pack-summary.is-hint{display:block;background:#f6f6ef;color:#51685f;font-size:13px;font-weight:600}
+#pack-summary p,.inv-head p,#inv-error{overflow-wrap:anywhere}
+.inv-head>div{min-width:0}
+.inv-field select{overflow:hidden;text-overflow:ellipsis}
+#pack-fields .pack-qty{margin-top:12px}
+#pack-price:disabled,#pack-count:disabled{background:#f5f7f4;color:#73867f}
+@media(max-width:600px){
+    .pack-heading{font-size:13px;margin-bottom:7px}
+    .pack-tabs{margin-bottom:10px}
+    .pack-tabs button{font-size:12px;min-height:35px}
+    #pack-source-info{margin-top:6px}
+    #pack-fields{margin-top:10px;padding-top:10px}
+    #pack-target-note{font-size:11px}
+    #pack-summary{padding:10px 12px;margin-top:10px;gap:6px}
+    #pack-summary b{font-size:17px}
+    #pack-summary p{line-height:1.55;padding-top:5px}
+    #pack-new-fields,.pack-qty{row-gap:7px}
+    #pack-fields .inv-field{gap:4px}
+    #pack-fields .pack-qty{margin-top:9px}
+}
+@media(min-width:365px) and (max-width:600px){
+    .inv-presets div{width:auto;flex:1;gap:4px}
+    .inv-presets span{font-size:11px}
+}
 </style></head>
 <body class="min-h-screen antialiased bg-slate-50 text-slate-900">
 
@@ -1798,15 +1838,22 @@ body.no-perm-inventory .sd-bottom{grid-template-columns:1fr}
         <form id="inventory-form" onsubmit="saveInventoryItem(event)">
           <input type="hidden" id="inv-id">
           <div class="inv-scroll">
+            <label class="inv-field" id="inventory-switch-wrap" hidden>اختيار الصنف
+                <select id="inventory-switch" disabled></select>
+            </label>
             <div id="pack-source-block" hidden>
-                <label class="inv-field">الصنف الفرط
-                    <select id="pack-source" onchange="openPacking(this.value)"></select>
-                </label>
-                <div class="inv-balance"><span>الوزن المتاح للتعبئة</span><b id="pack-available"></b></div>
+                <div class="pack-heading">
+                    <label for="pack-source"><i class="fa-solid fa-scale-balanced"></i>الوزن الحر قبل التعبئة</label>
+                    <button type="button" id="pack-source-toggle"></button>
+                </div>
+                <div class="inv-field" id="pack-source-picker">
+                    <select id="pack-source" aria-label="الصنف الفرط من المخزن" required disabled></select>
+                </div>
+                <div class="inv-balance" id="pack-source-info" hidden><span>المتاح للتعبئة</span><b id="pack-available"></b></div>
             </div>
             <div id="inv-data">
                 <div class="inv-fields">
-                    <label class="inv-field wide">اسم الصنف
+                    <label class="inv-field wide"><span id="inv-name-label">اسم الصنف</span>
                         <input id="inv-name" type="text" required maxlength="120" placeholder="مثلاً تمور سيوي فاخر">
                     </label>
                     <label id="inv-loose-wrap" class="inv-tick wide"><input type="checkbox" id="inv-loose" onchange="toggleLoose()"> وزن حر (فرط) بالكيلو</label>
@@ -1848,7 +1895,19 @@ body.no-perm-inventory .sd-bottom{grid-template-columns:1fr}
             <div id="pack-area" hidden>
                 <label class="inv-tick" id="pack-enable-wrap"><input type="checkbox" id="pack-enable"> تعبئة الوزن الحر في كراتين أو علب</label>
                 <div id="pack-fields" hidden>
-                    <div class="inv-fields">
+                    <div class="pack-heading"><span id="pack-dest-title"><i class="fa-solid fa-box-open"></i>الصنف بعد التعبئة</span></div>
+                    <div class="pack-tabs" role="group" aria-labelledby="pack-dest-title">
+                        <button type="button" id="pack-use-existing" aria-pressed="true" aria-controls="pack-existing-fields"><i class="fa-solid fa-warehouse"></i>من المخزن</button>
+                        <button type="button" id="pack-use-new" aria-pressed="false" aria-controls="pack-new-fields"><i class="fa-solid fa-plus"></i>صنف جديد</button>
+                    </div>
+                    <div id="pack-existing-fields">
+                        <div class="inv-field"><select id="pack-target" required aria-label="الصنف المعبأ من المخزن" disabled></select></div>
+                        <small id="pack-target-note"></small>
+                    </div>
+                    <div id="pack-new-fields" class="inv-fields" hidden>
+                        <label class="inv-field wide">اسم الصنف الجديد بعد التعبئة
+                            <input id="pack-name" type="text" maxlength="120" placeholder="مثلاً تمر سيوي فاخر هدايا" autocomplete="off" required disabled>
+                        </label>
                         <label class="inv-field">نوع العبوة
                             <select id="pack-kind"><option value="carton">كرتونة</option><option value="box">علبة</option></select>
                         </label>
@@ -1865,6 +1924,8 @@ body.no-perm-inventory .sd-bottom{grid-template-columns:1fr}
                                 <button type="button" data-size="10">10</button>
                             </div>
                         </div>
+                    </div>
+                    <div class="inv-fields pack-qty">
                         <label class="inv-field">عدد العبوات
                             <input type="number" id="pack-count" required min="1" step="1" value="1" inputmode="numeric">
                             <button type="button" id="pack-all">تعبئة أكبر عدد ممكن</button>
@@ -4787,11 +4848,11 @@ function packingDestinationId(name, kind, weight) {
     return id;
 }
 
-function planPacking(source, target, {kind, weight, count, price = null, name}, originalSource = null) {
+function planPacking(source, target, {mode, targetId = '', kind, weight, count, price = null, name}, originalSource = null) {
     check(hasPerm('canManageInventory'), 'الحساب الحالي لا يملك صلاحية إدارة المخزون.');
     check(source?.loose && packingName(source.name), 'اختار صنف تمر فرط للتعبئة.');
     check(kind === 'box' || kind === 'carton', 'اختار علبة أو كرتونة.');
-    name = packingName(name) || packingName(source.name);
+    check(mode === 'new' || mode === 'existing', 'اختار التعبئة في صنف موجود أو إنشاء صنف جديد.');
     weight = Number(weight);
     count = Number(count);
     check(weight >= 0.5 && weight <= 10 && weight === round2(weight), 'وزن العبوة من نصف كيلو إلى ١٠ كيلو وبحد أقصى منزلتين عشريتين.');
@@ -4804,9 +4865,22 @@ function planPacking(source, target, {kind, weight, count, price = null, name}, 
 
     const stored = state.inventory.find(i => i.id === source.id);
     check(stored ? signature(stored) === signature(originalSource || source) : !originalSource, conflict);
-    const current = findPackingTarget(name, kind, weight);
-    check(current ? target && signature(target) === signature(current) : !target,
-        'صنف التعبئة اتغير. راجع الاسم ونوع العبوة والوزن وحاول تاني.');
+    let current = null;
+    if (mode === 'new') {
+        name = packingName(name);
+        check(name, 'اكتب اسم الصنف الجديد بعد التعبئة.');
+        check(!target && !targetId, 'راجع اختيار الصنف الجديد.');
+        check(!findPackingTarget(name, kind, weight),
+            'الصنف مسجّل بنفس الاسم ونوع العبوة والوزن. اختاره من الأصناف الموجودة أو غيّر الاسم.');
+    } else {
+        // Several SKUs can share a display name. Always use the explicit selection.
+        check(targetId && target?.id === targetId, 'اختار صنف التعبئة من القائمة.');
+        current = state.inventory.find(i => i.id === targetId);
+        check(current && signature(target) === signature(current),
+            'بيانات صنف التعبئة اتغيّرت. اختاره من جديد وراجع الرصيد.');
+        check(!current.loose && (current.packageType || 'carton') === kind && Number(current.cartonWeight) === weight,
+            'اختار صنف معبأ بنفس نوع العبوة والوزن.');
+    }
     const input = {...source, id: source.id || genId()};
     const fromKg = round2(getItemTotalKg(input));
     const units = Math.round(weight * 100) * count;
@@ -4848,8 +4922,9 @@ function planPacking(source, target, {kind, weight, count, price = null, name}, 
     const label = kind === 'box' ? 'علبة' : 'كرتونة';
     const common = {
         stockKind: 'pack', packingId, sourceId: input.id, destinationId: dest.id,
+        sourceName: input.name, destinationName: dest.name,
         employeeName: currentProfile.name, packageType: kind, weight, count, packedKg,
-        allocations, lossCost: 0, ref: 'تعبئة ' + packingId.slice(-5).toUpperCase(),
+        allocations, lossCost: 0, ref: 'تعبئة ' + packingId.slice(-5).toUpperCase() + ' • من ' + stockText(input) + ' إلى ' + stockText(destination),
         desc: count + ' ' + label + ' × ' + fmtKg(weight) + ' = ' + fmtKg(packedKg)
     };
     const ops = [
@@ -4875,12 +4950,18 @@ function setInvVisibility(){
     const loose=invEl('inv-loose').checked, quick=window.quickPurchase;
     const pack=loose&&!quick&&invEl('pack-enable').checked;
     invEl('inv-data').hidden=packOnly;
-    invEl('pack-source-block').hidden=!packOnly;
+    invEl('pack-source-block').hidden=!packingFlow;
+    invEl('pack-source-picker').hidden=!packOnly;
+    invEl('pack-source-info').hidden=!packOnly||!editingStock;
+    invEl('pack-source-toggle').textContent=packOnly?'+ فرط جديد':'اختيار من المخزن';
+    invEl('inv-name-label').textContent=packingFlow?'اسم صنف الفرط الجديد':'اسم الصنف';
+    invEl('pack-available').textContent=editingStock?fmtKg(getItemTotalKg(editingStock)):'';
+    if(packingFlow)invEl('inv-modal-title').textContent=packOnly?'تعبئة وزن حر':'إضافة وزن حر وتعبئته';
     invEl('pack-source').disabled=!packOnly;
-    invEl('inv-loose-wrap').hidden=!!editingStock;
-    invEl('inv-loose').disabled=!!editingStock;
+    invEl('inv-loose-wrap').hidden=packingFlow||!!editingStock;
+    invEl('inv-loose').disabled=packingFlow||!!editingStock;
     invEl('pack-area').hidden=!loose||quick;
-    invEl('pack-enable-wrap').hidden=packOnly;
+    invEl('pack-enable-wrap').hidden=packingFlow;
     invEl('pack-fields').hidden=!pack;
     invEl('inv-stock-change').hidden=!!quick;
     invEl('inv-closed-label').textContent=invEl('inv-kind').value==='box'?'عدد العلب المغلقة':'عدد الكراتين المغلقة';
@@ -4893,6 +4974,7 @@ function setInvVisibility(){
         input.disabled=!!hidden||packOnly;
     }
     for(const input of invEl('pack-fields').querySelectorAll('input,select'))input.disabled=!pack;
+    updatePackDestination(pack);
     for(const id of ['inv-buy-kg','inv-buy-carton'])invEl(id).readOnly=!!editingStock;
     invEl('inv-submit').textContent=packOnly?'تأكيد التعبئة':pack?'حفظ وتعبئة':editingStock?'حفظ التعديل':'حفظ الصنف';
 }
@@ -4909,43 +4991,158 @@ function refreshInventoryPrice(){
     }
 }
 function inventoryTotal(){
-    if(packOnly)return getItemTotalKg(editingStock);
+    if(packOnly)return editingStock?getItemTotalKg(editingStock):0;
     if(window.quickPurchase)return 0;
     return round2(invNum('inv-open-kg')+(invEl('inv-loose').checked?0:invNum('inv-weight')*invNum('inv-closed')));
 }
 function availablePackages(kg,weight){
     return weight>0?Math.floor(Math.round(kg*100)/Math.round(weight*100)):0;
 }
+
+let packingFlow=false,packingMode='existing',selectedTarget=null;
+let customWeight='1',customKind='carton';
+
+function selectablePackage(item){
+    const w=Number(item.cartonWeight);
+    return !item.loose&&w>=0.5&&w<=10&&round2(w)===w;
+}
+function stockChoices(select,rows,hint,label){
+    const first=new Option(hint,'');
+    first.disabled=true;
+    select.replaceChildren(first,...rows.map(row=>new Option(label(row),row.id)));
+    select.value='';
+}
+function prepareChoices(item,allowSwitch){
+    const inventory=state.inventory;
+    const picker=invEl('inventory-switch');
+    picker.disabled=!allowSwitch;
+    invEl('inventory-switch-wrap').hidden=!allowSwitch;
+    if(allowSwitch){
+        picker.replaceChildren(new Option('＋ إضافة صنف جديد',''),...inventory.map(i=>new Option(stockText(i)+' · '+fmtKg(getItemTotalKg(i)),i.id)));
+        picker.value=item?.id||'';
+    }
+    const sources=inventory.filter(i=>i.loose);
+    const targets=inventory.filter(selectablePackage);
+    if(packingFlow){
+        const sel=invEl('pack-source');
+        stockChoices(sel,sources,'اختار صنف فرط من المخزن',i=>i.name+' · '+fmtKg(getItemTotalKg(i)));
+        sel.value=item?.id||'';
+        invEl('pack-source-toggle').hidden=!sources.length;
+        if(!sources.length)packOnly=false;
+    }
+    const choices=invEl('pack-target');
+    stockChoices(choices,targets,'اختار الصنف المعبأ من المخزن',i=>stockText(i)+' · '+Number(i.closedCartons||0)+' '+packLabel(i));
+    invEl('pack-use-existing').disabled=!targets.length;
+    packingMode=targets.length?'existing':'new';
+    selectedTarget=null;
+    customKind='carton';
+    customWeight=item&&getItemTotalKg(item)<1?'0.5':'1';
+    invEl('pack-weight').value=customWeight;
+}
+function updatePackDestination(active){
+    const existing=packingMode==='existing';
+    invEl('pack-use-existing').setAttribute('aria-pressed',String(existing));
+    invEl('pack-use-new').setAttribute('aria-pressed',String(!existing));
+    invEl('pack-existing-fields').hidden=!existing;
+    invEl('pack-new-fields').hidden=existing;
+    for(const el of invEl('pack-new-fields').querySelectorAll('input,select,button')) el.disabled=!active||existing;
+    invEl('pack-target').disabled=!active||!existing;
+    const ready=!existing||!!selectedTarget;
+    invEl('pack-count').disabled=invEl('pack-price').disabled=!active||!ready;
+    invEl('pack-target-note').textContent=selectedTarget
+        ?packLabel(selectedTarget)+' · '+fmtKg(selectedTarget.cartonWeight)+' للواحدة · الرصيد الحالي '+Number(selectedTarget.closedCartons||0)+' '+packLabel(selectedTarget)
+        :'القائمة بتعرض العلب والكراتين من ٠٫٥ إلى ١٠ كجم.';
+}
+function selectPackTarget(){
+    const id=invEl('pack-target').value;
+    selectedTarget=state.inventory.find(i=>i.id===id&&selectablePackage(i))||null;
+    if(!selectedTarget)invEl('pack-target').value='';
+    invEl('pack-kind').value=packKind(selectedTarget);
+    invEl('pack-weight').value=selectedTarget?.cartonWeight??'';
+    invEl('pack-price').value='';
+    setInvVisibility();refreshInventory();
+}
+function changePackingMode(mode){
+    if(mode!==packingMode){
+        if(packingMode==='new'){
+            customKind=invEl('pack-kind').value;customWeight=invEl('pack-weight').value;
+        }
+        packingMode=mode;
+        if(mode==='existing'){selectPackTarget();return}
+        selectedTarget=null;
+        invEl('pack-weight').value=customWeight;
+        invEl('pack-kind').value=customKind;
+        invEl('pack-price').value='';
+        setInvVisibility();refreshInventory();
+    }
+    invEl(mode==='new'?'pack-name':'pack-target').focus({preventScroll:true});
+}
+invEl('pack-use-new').onclick=()=>changePackingMode('new');
+invEl('pack-use-existing').onclick=()=>changePackingMode('existing');
+invEl('pack-target').onchange=selectPackTarget;
+invEl('inventory-switch').onchange=e=>{
+    const id=e.target.value;
+    const item=state.inventory.find(i=>i.id===id);
+    if(id&&!item)return showToast('الصنف مش موجود. افتح المخزن من جديد.','error');
+    launchInventory(item,{switchable:true});
+};
+function selectPackSource(){
+    const sel=invEl('pack-source');
+    editingStock=packOnly?state.inventory.find(i=>i.loose&&i.id===sel.value)||null:null;
+    if(packOnly&&!editingStock)sel.value='';
+    invEl('inv-id').value=editingStock?.id||'';
+    setInvVisibility();refreshInventoryPrice();refreshInventory();
+}
+invEl('pack-source').onchange=selectPackSource;
+invEl('pack-source-toggle').onclick=()=>{
+    packOnly=!packOnly;
+    selectPackSource();
+    invEl(packOnly?'pack-source':'inv-name').focus({preventScroll:true});
+};
 function packSettings(){
-    return {kind:invEl('pack-kind').value,weight:invNum('pack-weight'),count:invNum('pack-count'),
-        price:invEl('pack-price').value===''?null:invNum('pack-price'),name:packingName(invEl('inv-name').value)};
+    const existing=packingMode==='existing';
+    return {mode:packingMode,targetId:existing?invEl('pack-target').value:'',
+        kind:invEl('pack-kind').value,weight:invNum('pack-weight'),count:invNum('pack-count'),
+        price:invEl('pack-price').value===''?null:invNum('pack-price'),
+        name:existing?selectedTarget?.name||'':packingName(invEl('pack-name').value)};
 }
 function previewPacking(total){
-    const box=invEl('pack-summary'), {weight,count,kind,price,name}=packSettings();
+    const box=invEl('pack-summary'), opts=packSettings();
+    const {weight,count,kind,price,name,mode}=opts;
+    const target=mode==='existing'?selectedTarget:null;
+    const sourceName=packOnly?editingStock?.name:packingName(invEl('inv-name').value);
     const label=kind==='box'?'علبة':'كرتونة';
     const max=availablePackages(total,weight);
+    const sourcePrice=packOnly&&editingStock?standardPrice(editingStock,'kg'):invNum('inv-sell-kg')||editingStock?.buyPriceKg||invNum('inv-buy-kg');
+    const unitPrice=target?standardPrice(target,'carton'):round2(weight*sourcePrice);
     for(const b of invForm.querySelectorAll('[data-size]')) b.setAttribute('aria-pressed',String(Number(b.dataset.size)===weight));
     invEl('pack-count').max=String(Math.max(1,max));
-    invEl('pack-all').disabled=!(max>0&&weight>=0.5&&weight<=10);
-    invEl('pack-price-note').textContent='';
-    invEl('pack-price').placeholder='تلقائي';
+    invEl('pack-all').disabled=!(max>0&&weight>=0.5&&weight<=10&&invEl('pack-count').disabled===false);
+    invEl('pack-price').placeholder=unitPrice?fmtMoney(unitPrice):'اختياري';
+    invEl('pack-price-note').textContent=target?(price===null?'السعر الحالي للعبوة':'هيتغيّر سعر بيع الصنف الموجود'):
+        mode==='new'?'تلقائي حسب سعر الكيلو':'';
     packPreview=null;
+    box.classList.remove('is-error','is-hint');
+    function hint(text){
+        box.classList.add('is-hint');box.textContent=text;
+    }
     try{
+        if(packOnly&&!editingStock)return hint('اختار الصنف الفرط اللي هتخصم منه الوزن.');
+        if(!sourceName)return hint('اكتب اسم صنف الفرط قبل التعبئة.');
+        if(mode==='existing'&&!target)return hint('اختار الصنف اللي هتضيف له العبوات أو اضغط «صنف جديد».');
+        if(!name)return hint('اكتب اسم الصنف اللي هيظهر في المخزن والفواتير.');
         check(weight>=0.5&&weight<=10&&round2(weight)===weight,'وزن الواحدة من ٠٫٥ إلى ١٠ كجم، حتى رقمين بعد العلامة.');
-        const target=findPackingTarget(name,kind,weight);
-        const sourcePrice=invNum('inv-sell-kg')||editingStock?.buyPriceKg||invNum('inv-buy-kg');
-        const unitPrice=target?standardPrice(target,'carton'):round2(weight*sourcePrice);
-        invEl('pack-price').placeholder=unitPrice?fmtMoney(unitPrice):'اختياري';
-        invEl('pack-price-note').textContent=target?(price===null?'السعر الحالي للعبوة':'هيتغيّر سعر بيع الصنف الموجود'):'اتركه فارغًا لحسابه من سعر الكيلو';
+        if(mode==='new'){
+            check(!findPackingTarget(name,kind,weight),'الاسم ونوع العبوة والوزن مسجلين بالفعل. اختار «من المخزن» أو غيّر الاسم.');
+        }
         check(Number.isSafeInteger(count)&&count>0,'اكتب عددًا صحيحًا من العبوات.');
         check(total>0,'أدخل وزنًا حرًا متاحًا للتعبئة.');
         const used=round2(weight*count);
         check(used<=total,`المطلوب ${fmtKg(used)} والمتاح ${fmtKg(total)}. أقصى عدد بالوزن ده ${max} ${label}.`);
         const amount=Number(target?.closedCartons||0)+count;
-        packPreview={target,weight,count,kind,name};
-        box.classList.remove('is-error');
+        packPreview={...opts,target};
         box.innerHTML=`<div>وزن التعبئة<b>${fmtKg(used)}</b></div><div>المتبقي فرط<b>${fmtKg(round2(total-used))}</b></div>
-           <p>${esc(name||'صنف جديد')} · ${count} ${label} × ${fmtKg(weight)}<br>${target?'هتضاف للصنف الموجود. الرصيد بعد التعبئة '+amount+' '+label:'هيتسجل صنف جديد بنفس الاسم والوزن المحدد.'}</p>`;
+           <p>${esc(name)} · ${count} ${label} × ${fmtKg(weight)}<br>${target?'الرصيد بعد التعبئة '+amount+' '+label:'هيتسجل في المخزن كصنف جديد.'}</p>`;
     }catch(e){
         box.classList.add('is-error');box.textContent=e.message;
     }
@@ -4985,7 +5182,7 @@ invForm.addEventListener('input',e=>{
     if(id==='inv-buy-carton'||id==='inv-buy-kg')costByUnit=id==='inv-buy-carton';
     if(['inv-buy-carton','inv-buy-kg','inv-weight'].includes(id))refreshInventoryPrice();
     if(['pack-enable','inv-kind'].includes(id))setInvVisibility();
-    if(id!=='pack-source'&&id!=='inv-loose')refreshInventory(id);
+    if(!['pack-source','pack-target','inventory-switch','inv-loose'].includes(id))refreshInventory(id);
 });
 invForm.addEventListener('change',e=>{
     if(e.target.id==='pack-enable'||e.target.id==='inv-kind'){
@@ -4999,15 +5196,17 @@ for(const b of invForm.querySelectorAll('[data-size]'))b.onclick=()=>{
 invEl('pack-all').onclick=()=>{
     invEl('pack-count').value=availablePackages(inventoryTotal(),invNum('pack-weight'));refreshInventory();
 };
-function launchInventory(item,{quick=false,packing=false}={}){
+function launchInventory(selected,{quick=false,packing=false,switchable=false}={}){
     if(invSaving)return;
-    editingStock=item||null;
-    packOnly=!!(packing&&item);
+    editingStock=selected||null;
+    packingFlow=packing;
+    packOnly=packing;
+    const item=packing?null:selected;
     window.quickPurchase=quick;
     packPreview=null;costByUnit=false;
     invForm.reset();
     invEl('inventory-modal').style.zIndex=quick?'65':'';
-    invEl('inv-id').value=item?.id||'';
+    invEl('inv-id').value=selected?.id||'';
     invEl('inv-name').value=item?.name||'';
     invEl('inv-loose').checked=!!item?.loose||packing;
     invEl('inv-kind').value=packKind(item);
@@ -5021,17 +5220,10 @@ function launchInventory(item,{quick=false,packing=false}={}){
     invEl('inv-sell-carton').value=item?.defaultSellPriceCarton||'';
     invEl('pack-enable').checked=packing;
     invEl('inv-heading-icon').className='fa-solid '+(packing?'fa-boxes-packing':item?'fa-pen-to-square':'fa-box');
-    invEl('inv-modal-title').textContent=packOnly?'تعبئة وزن حر':packing?'إضافة وزن حر وتعبئته':item?'تعديل الكمية والوزن':'إضافة صنف للمخزن';
-    invEl('inv-subtitle').textContent=packOnly?'حوّل جزءًا من الفرط أو كله إلى عبوات للبيع.':
-        quick?'الكمية بتتسجل مع فاتورة الشراء.':item?stockText(item):'سجّل صنفًا معبأً أو وزنًا حرًا بالكيلو.';
-    if(packOnly){
-        const sel=invEl('pack-source');
-        sel.replaceChildren(...state.inventory.filter(i=>i.loose).map(i=>new Option(i.name+' · '+fmtKg(getItemTotalKg(i)),i.id)));
-        sel.value=item.id;
-        const available=getItemTotalKg(item);
-        invEl('pack-available').textContent=fmtKg(available);
-        if(available<1)invEl('pack-weight').value=0.5;
-    }
+    invEl('inv-modal-title').textContent=item?'تعديل الكمية والوزن':'إضافة صنف للمخزن';
+    invEl('inv-subtitle').textContent=packing?'اختار صنف الفرط وصنف العبوات.':
+        quick?'الكمية بتتسجل مع فاتورة الشراء.':item?stockText(item):'اختار صنفًا مسجّلًا أو اكتب اسم صنف جديد.';
+    prepareChoices(selected,switchable);
     setInvVisibility();refreshInventory();
     window.openModal('inventory-modal');
     invForm.querySelector('.inv-scroll').scrollTop=0;
@@ -5040,10 +5232,10 @@ window.newItemFromPurchase=()=>launchInventory(null,{quick:true});
 window.openInventoryModal=(id=null)=>{
     const item=id&&state.inventory.find(i=>i.id===id);
     if(id&&!item)return showToast('الصنف مش موجود في المخزن.','error');
-    launchInventory(item);
+    launchInventory(item,{switchable:!id});
 };
 window.openPacking=(id=null)=>{
-    const item=id?state.inventory.find(i=>i.id===id&&i.loose):state.inventory.find(i=>i.loose&&getItemTotalKg(i)>=0.5)||state.inventory.find(i=>i.loose);
+    const item=id?state.inventory.find(i=>i.id===id&&i.loose):null;
     if(id&&!item)return showToast('اختار صنف فرط متاح.','error');
     launchInventory(item,{packing:true});
 };
@@ -5055,7 +5247,10 @@ function pickPurchaseItem(item){
     sel.value=item.id;purchaseChoice();
 }
 function inventoryPlan(){
-    if(packOnly)return {item:editingStock,ops:[]};
+    if(packOnly){
+        check(editingStock&&editingStock.id===invEl('pack-source').value,'اختار الصنف الفرط من المخزن.');
+        return {item:editingStock,ops:[]};
+    }
     const old=editingStock,quick=window.quickPurchase;
     const loose=invEl('inv-loose').checked,kind=loose?'loose':invEl('inv-kind').value;
     const name=packingName(invEl('inv-name').value);
@@ -5110,7 +5305,7 @@ window.saveInventoryItem=async e=>{
         if(quick)message=ops.length?'تم اختيار الصنف الجديد للمشتريات':'الصنف مسجّل، تم اختياره للشراء';
         if(item.loose&&invEl('pack-enable').checked&&!quick){
             const opts=packSettings(),p=packPreview;
-            check(p&&p.name===opts.name&&p.weight===opts.weight&&p.count===opts.count&&p.kind===opts.kind,
+            check(p&&p.mode===opts.mode&&p.targetId===opts.targetId&&p.name===opts.name&&p.weight===opts.weight&&p.count===opts.count&&p.kind===opts.kind&&p.price===opts.price,
                 invEl('pack-summary').textContent||'راجع كمية التعبئة.');
             const built=planPacking(item,p.target,opts,editingStock);
             // Combine the optional item correction with the transfer so the source is only written once.
@@ -5119,7 +5314,7 @@ window.saveInventoryItem=async e=>{
                 built.ops[0].data={...sourceOp.data,...built.ops[0].data};
             }
             ops.push(...built.ops);
-            message=`تمت تعبئة ${opts.count} ${packLabel(built.destination)}. المتبقي فرط ${fmtKg(built.remainingKg)}`;
+            message=`تمت إضافة ${opts.count} ${packLabel(built.destination)} إلى ${built.destination.name}. المتبقي فرط ${fmtKg(built.remainingKg)}`;
         }
         invSaving=true;button.disabled=true;
         invEl('inventory-modal').inert=true;
